@@ -18,7 +18,17 @@ interface TelegramSettings {
   chat_id: string;
   token_masked: string;
   configured: boolean;
+}
 
+interface LlmForm {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key: string;
+}
+interface TelegramForm {
+  token: string;
+  chat_id: string;
 }
 
 type CardState = "idle" | "saving" | "saved" | "error";
@@ -26,6 +36,16 @@ type CardState = "idle" | "saving" | "saved" | "error";
 export default function SettingsPage() {
   const [llm, setLlm] = useState<LlmSettings | null>(null);
   const [telegram, setTelegram] = useState<TelegramSettings | null>(null);
+  const [llmForm, setLlmForm] = useState<LlmForm>({
+    provider: "",
+    base_url: "",
+    model: "",
+    api_key: "",
+  });
+  const [tgForm, setTgForm] = useState<TelegramForm>({
+    token: "",
+    chat_id: "",
+  });
   const [llmState, setLlmState] = useState<CardState>("idle");
   const [tgState, setTgState] = useState<CardState>("idle");
   const [llmError, setLlmError] = useState("");
@@ -40,6 +60,16 @@ export default function SettingsPage() {
     ]);
     setLlm(llmData);
     setTelegram(tgData);
+    setLlmForm({
+      provider: llmData.provider,
+      base_url: llmData.base_url,
+      model: llmData.model,
+      api_key: "",
+    });
+    setTgForm({
+      token: "",
+      chat_id: tgData.chat_id,
+    });
   }, []);
 
   useEffect(() => {
@@ -47,16 +77,10 @@ export default function SettingsPage() {
 
     const run = async () => {
       try {
-        const [llmData, tgData] = await Promise.all([
-          api<LlmSettings>("/api/settings/llm"),
-          api<TelegramSettings>("/api/settings/telegram"),
-        ]);
-        if (!ignore) {
-          setLlm(llmData);
-          setTelegram(tgData);
-        }
+        await load();
       } catch (err) {
         if (!ignore) {
+          setLlmState("error");
           setLlmError(err instanceof Error ? err.message : "Error al cargar");
         }
       }
@@ -66,11 +90,28 @@ export default function SettingsPage() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [load]);
 
   const maskedPlaceholder = (masked: string): string => {
-    const visible = masked.replace(/[^0-9]/g, "").slice(-4);
-    return visible.length > 0 ? `••••${visible}` : "••••1234";
+    const digits = masked.replace(/[^0-9]/g, "");
+    return digits.length > 0 ? `••••${digits.slice(-4)}` : "••••";
+  };
+
+  const buildLlmBody = (form: LlmForm): Record<string, string> => {
+    const body: Record<string, string> = {};
+    if (form.provider.trim() !== "") body.provider = form.provider.trim();
+    if (form.base_url.trim() !== "") body.base_url = form.base_url.trim();
+    if (form.model.trim() !== "") body.model = form.model.trim();
+    // api_key solo se envía si el usuario escribió algo (vacío = conservar)
+    if (form.api_key.trim() !== "") body.api_key = form.api_key.trim();
+    return body;
+  };
+
+  const buildTgBody = (form: TelegramForm): Record<string, string> => {
+    const body: Record<string, string> = {};
+    if (form.token.trim() !== "") body.token = form.token.trim();
+    if (form.chat_id.trim() !== "") body.chat_id = form.chat_id.trim();
+    return body;
   };
 
   const handleLlmSave = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -79,20 +120,18 @@ export default function SettingsPage() {
     setLlmState("saving");
     setLlmError("");
     try {
-      const body: Record<string, string> = {};
-      const form = event.currentTarget;
-      const data = new FormData(form);
-      for (const [key, value] of data.entries()) {
-        if ((value as string).trim() !== "") {
-          body[key] = value as string;
-        }
-      }
+      const body = buildLlmBody(llmForm);
       await api<unknown>("/api/settings/llm", {
         method: "PUT",
         body: JSON.stringify(body),
       });
       setLlmState("saved");
-      await load();
+      // Refrescar en su propio try/catch: no marcar error un guardado exitoso.
+      try {
+        await load();
+      } catch {
+        // El guardado sí ocurrió; solo falló la recarga de estado.
+      }
     } catch (err) {
       setLlmState("error");
       setLlmError(err instanceof Error ? err.message : "Error al guardar");
@@ -105,20 +144,17 @@ export default function SettingsPage() {
     setTgState("saving");
     setTgError("");
     try {
-      const body: Record<string, string> = {};
-      const form = event.currentTarget;
-      const data = new FormData(form);
-      for (const [key, value] of data.entries()) {
-        if ((value as string).trim() !== "") {
-          body[key] = value as string;
-        }
-      }
+      const body = buildTgBody(tgForm);
       await api<unknown>("/api/settings/telegram", {
         method: "PUT",
         body: JSON.stringify(body),
       });
       setTgState("saved");
-      await load();
+      try {
+        await load();
+      } catch {
+        // El guardado sí ocurrió; solo falló la recarga de estado.
+      }
     } catch (err) {
       setTgState("error");
       setTgError(err instanceof Error ? err.message : "Error al guardar");
@@ -148,7 +184,10 @@ export default function SettingsPage() {
   ): React.ReactNode | null => {
     if (state === "saved") {
       return (
-        <div className="flex items-center gap-2 mt-2 p-2 rounded-lg border border-green-500/30 bg-green-500/10 text-xs text-green-400">
+        <div
+          className="flex items-center gap-2 mt-2 p-2 rounded-lg border border-green-500/30 bg-green-500/10 text-xs text-green-400"
+          role="status"
+        >
           <CheckCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
           {message}
         </div>
@@ -156,7 +195,10 @@ export default function SettingsPage() {
     }
     if (state === "error") {
       return (
-        <div className="flex items-center gap-2 mt-2 p-2 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-400">
+        <div
+          className="flex items-center gap-2 mt-2 p-2 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-400"
+          role="alert"
+        >
           <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
           {message} {detail ? `( ${detail} )` : ""}
         </div>
@@ -175,6 +217,15 @@ export default function SettingsPage() {
         </p>
       </div>
 
+      {llmError && (
+        <div
+          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+          role="alert"
+        >
+          {llmError}
+        </div>
+      )}
+
       {/* LLM */}
       <form onSubmit={handleLlmSave} className="space-y-4">
         <Card className="p-5">
@@ -188,32 +239,44 @@ export default function SettingsPage() {
           </div>
           <Field
             id="llm-provider"
+            name="provider"
             label="Proveedor"
-            value={llm?.provider ?? ""}
-            onChange={() => setLlmState("idle")}
+            value={llmForm.provider}
+            onChange={(value) =>
+              setLlmForm((prev) => ({ ...prev, provider: value }))
+            }
             placeholder="ej. openai"
             helper="Se envía solo si se modifica."
           />
           <Field
             id="llm-base-url"
+            name="base_url"
             label="URL base"
-            value={llm?.base_url ?? ""}
-            onChange={() => setLlmState("idle")}
+            value={llmForm.base_url}
+            onChange={(value) =>
+              setLlmForm((prev) => ({ ...prev, base_url: value }))
+            }
             placeholder="https://api.example.com/v1"
           />
           <Field
             id="llm-model"
+            name="model"
             label="Modelo"
-            value={llm?.model ?? ""}
-            onChange={() => setLlmState("idle")}
+            value={llmForm.model}
+            onChange={(value) =>
+              setLlmForm((prev) => ({ ...prev, model: value }))
+            }
             placeholder="ej. gpt-4o"
           />
           <Field
             id="llm-api-key"
+            name="api_key"
             label="API key"
             type="password"
-            value=""
-            onChange={() => setLlmState("idle")}
+            value={llmForm.api_key}
+            onChange={(value) =>
+              setLlmForm((prev) => ({ ...prev, api_key: value }))
+            }
             secret
             placeholder={maskedPlaceholder(llm?.api_key_masked ?? "")}
             helper={
@@ -250,10 +313,13 @@ export default function SettingsPage() {
           </div>
           <Field
             id="tg-token"
+            name="token"
             label="Token del bot"
             type="password"
-            value=""
-            onChange={() => setTgState("idle")}
+            value={tgForm.token}
+            onChange={(value) =>
+              setTgForm((prev) => ({ ...prev, token: value }))
+            }
             secret
             placeholder={maskedPlaceholder(telegram?.token_masked ?? "")}
             helper={
@@ -264,9 +330,12 @@ export default function SettingsPage() {
           />
           <Field
             id="tg-chat-id"
+            name="chat_id"
             label="Chat ID"
-            value={telegram?.chat_id ?? ""}
-            onChange={() => setTgState("idle")}
+            value={tgForm.chat_id}
+            onChange={(value) =>
+              setTgForm((prev) => ({ ...prev, chat_id: value }))
+            }
           />
           <Button type="submit" disabled={tgState === "saving"}>
             {tgState === "saving" ? "Guardando..." : "Guardar"}

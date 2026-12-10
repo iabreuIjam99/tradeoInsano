@@ -15,6 +15,24 @@ export class ApiError extends Error {
   }
 }
 
+type FastAPIErrorDetail = Array<{
+  loc?: Array<string | number>;
+  msg?: string;
+  type?: string;
+}>;
+
+function formatFastAPIErrors(detail: unknown): string {
+  if (!Array.isArray(detail)) return "";
+  const items = detail as FastAPIErrorDetail;
+  const mensajes = items.map((item) => {
+    const campo = Array.isArray(item.loc) && item.loc.length > 0
+      ? String(item.loc[item.loc.length - 1])
+      : "campo";
+    return `${campo}: ${item.msg ?? "error de validación"}`;
+  });
+  return mensajes.join("; ");
+}
+
 async function readDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
@@ -22,6 +40,9 @@ async function readDetail(response: Response): Promise<string> {
     if (body !== null && typeof body === "object") {
       if (typeof body.detail === "string") return body.detail;
       if (typeof body.message === "string") return body.message;
+      if (Array.isArray(body.detail)) {
+        return formatFastAPIErrors(body.detail);
+      }
     }
   } catch {
     // El cuerpo no es JSON; se usa el statusText por defecto.
@@ -29,7 +50,16 @@ async function readDetail(response: Response): Promise<string> {
   return response.statusText;
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export interface ApiInit extends RequestInit {
+  redirectOn401?: boolean;
+}
+
+export async function api<T>(
+  path: string,
+  init: ApiInit = {}
+): Promise<T> {
+  const { redirectOn401 = true, ...rest } = init;
+
   let token: string | null = null;
   if (typeof window !== "undefined") {
     token = localStorage.getItem(TOKEN_KEY);
@@ -39,17 +69,24 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  if (init.headers) {
-    for (const [key, value] of Object.entries(init.headers as Record<string, string>)) {
+  if (rest.headers) {
+    for (const [key, value] of Object.entries(rest.headers as Record<string, string>)) {
       headersMap[key] = value;
     }
   }
 
-  const response = await fetch(`${API_URL}${path}`, { ...init, headers: headersMap });
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { ...rest, headers: headersMap });
+  } catch {
+    throw new ApiError(0, "No se pudo conectar con la API");
+  }
 
   if (response.status === 401) {
     clearToken();
-    if (typeof window !== "undefined") {
+    const alreadyLogin =
+      typeof window !== "undefined" && window.location.pathname === "/login";
+    if (redirectOn401 && !alreadyLogin && typeof window !== "undefined") {
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/login";
     }

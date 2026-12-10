@@ -36,8 +36,8 @@ export function Sidebar() {
   const pathname = usePathname();
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-20 w-64 border-r border-tradeo-border bg-tradeo-panel">
-      <div className="flex h-16 items-center gap-3 px-5 shrink-0">
+    <aside className="fixed inset-y-0 left-0 z-20 w-60 border-r border-tradeo-border bg-tradeo-panel hidden md:flex flex-col">
+      <div className="flex h-16 items-center gap-3 px-4 shrink-0 border-b border-tradeo-border">
         <span className="text-tradeo-accent font-bold text-xl tracking-tight">T</span>
         <span className="font-semibold text-tradeo-text">TradeoInsano</span>
       </div>
@@ -51,11 +51,12 @@ export function Sidebar() {
               <Link
                 key={item.key}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   active
                     ? "bg-[#151519] text-tradeo-accent"
                     : "text-tradeo-text hover:bg-[#151519] hover:text-tradeo-accent"
-                }`}
+                } focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent`}
               >
                 <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
                 {item.label}

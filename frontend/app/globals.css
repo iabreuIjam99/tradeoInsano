@@ -17,6 +17,6 @@ body {
   margin: 0;
   background: var(--color-tradeo-bg);
   color: var(--color-tradeo-text);
-  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }

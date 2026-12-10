@@ -1,8 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { setToken } from "@/lib/auth";
+import { setToken, getToken } from "@/lib/auth";
 import { Button } from "@/components/button";
 import { Field } from "@/components/field";
 import { Card } from "@/components/card";
@@ -16,6 +16,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
+
+  // Si ya hay sesión, ir al dashboard.
+  useEffect(() => {
+    if (getToken()) {
+      router.replace("/dashboard");
+    }
+  }, [router]);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -36,6 +43,7 @@ export default function LoginPage() {
           }>("/api/auth/setup", {
             method: "POST",
             body: JSON.stringify({ password }),
+            redirectOn401: false,
           });
           setToken(data.access_token);
           router.replace("/dashboard");
@@ -44,6 +52,9 @@ export default function LoginPage() {
           const apiErr = err as { status?: number };
           if (apiErr.status === 409) {
             setMode("login");
+            setError(
+              "El acceso ya está configurado. Introduce la contraseña para iniciar sesión.",
+            );
             setLoading(false);
             return;
           }
@@ -57,6 +68,7 @@ export default function LoginPage() {
       }>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ password }),
+        redirectOn401: false,
       });
       setToken(data.access_token);
       router.replace("/dashboard");
@@ -80,7 +92,10 @@ export default function LoginPage() {
             </h2>
           </div>
           {error && (
-            <div className="flex items-center gap-2 mb-4 p-2 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-400">
+            <div
+              className="flex items-center gap-2 mb-4 p-2 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-400"
+              role="alert"
+            >
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
               {error}
             </div>

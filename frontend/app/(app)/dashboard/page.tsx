@@ -22,6 +22,10 @@ interface SettingsFlag {
 
 type CardKind = "api" | "llm" | "telegram";
 
+type SettledResult<T> =
+  | { status: "fulfilled"; value: T }
+  | { status: "rejected"; reason: unknown };
+
 export default function DashboardPage() {
   const [user, setUser] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
@@ -34,16 +38,34 @@ export default function DashboardPage() {
     setError("");
     setLoading(true);
     try {
-      const [me, healthData, llmData, telegramData] = await Promise.all([
+      const results = await Promise.allSettled([
         api<Me>("/api/auth/me"),
         api<Health>("/api/health"),
         api<SettingsFlag>("/api/settings/llm"),
         api<SettingsFlag>("/api/settings/telegram"),
       ]);
-      setUser(me.username);
-      setHealth(healthData);
-      setLlm(llmData);
-      setTelegram(telegramData);
+
+      const settled: Array<SettledResult<unknown>> = results as Array<
+        SettledResult<unknown>
+      >;
+
+      const meResult = settled[0];
+      const healthResult = settled[1];
+      const llmResult = settled[2];
+      const tgResult = settled[3];
+
+      if (meResult.status === "fulfilled") {
+        setUser((meResult.value as Me).username);
+      }
+      if (healthResult.status === "fulfilled") {
+        setHealth(healthResult.value as Health);
+      }
+      if (llmResult.status === "fulfilled") {
+        setLlm(llmResult.value as SettingsFlag);
+      }
+      if (tgResult.status === "fulfilled") {
+        setTelegram(tgResult.value as SettingsFlag);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al actualizar");
     } finally {
@@ -58,17 +80,30 @@ export default function DashboardPage() {
       setError("");
       setLoading(true);
       try {
-        const [me, healthData, llmData, telegramData] = await Promise.all([
+        const results = await Promise.allSettled([
           api<Me>("/api/auth/me"),
           api<Health>("/api/health"),
           api<SettingsFlag>("/api/settings/llm"),
           api<SettingsFlag>("/api/settings/telegram"),
         ]);
+
+        const settled: Array<SettledResult<unknown>> = results as Array<
+          SettledResult<unknown>
+        >;
+
         if (!ignore) {
-          setUser(me.username);
-          setHealth(healthData);
-          setLlm(llmData);
-          setTelegram(telegramData);
+          if (settled[0].status === "fulfilled") {
+            setUser((settled[0].value as Me).username);
+          }
+          if (settled[1].status === "fulfilled") {
+            setHealth(settled[1].value as Health);
+          }
+          if (settled[2].status === "fulfilled") {
+            setLlm(settled[2].value as SettingsFlag);
+          }
+          if (settled[3].status === "fulfilled") {
+            setTelegram(settled[3].value as SettingsFlag);
+          }
         }
       } catch (err) {
         if (!ignore) {
@@ -119,7 +154,10 @@ export default function DashboardPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+        <div
+          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+          role="alert"
+        >
           {error}
         </div>
       )}
