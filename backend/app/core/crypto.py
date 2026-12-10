@@ -25,8 +25,9 @@ def _get_key() -> bytes:
         return key_path.read_bytes()
 
     # Create with O_EXCL to avoid race; mode 0600
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        fd = os.open(key_path, flags, 0o600)
     except FileExistsError:
         return key_path.read_bytes()
 

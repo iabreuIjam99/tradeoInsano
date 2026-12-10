@@ -1,3 +1,5 @@
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -5,13 +7,28 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.db import Base, engine
+from app.services.scheduler import build_scheduler
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
-    yield
+
+    scheduler = None
+    if os.environ.get("TRADEO_ENABLE_SCHEDULER", "1") != "0":
+        scheduler = build_scheduler()
+        scheduler.start()
+        logger.info("Scheduler started (daily cycle Mon-Fri 18:15)")
+    app.state.scheduler = scheduler
+
+    try:
+        yield
+    finally:
+        if scheduler is not None and scheduler.running:
+            scheduler.shutdown(wait=False)
 
 
 def create_app() -> FastAPI:
@@ -29,12 +46,14 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    from app.api import audit, auth, health
+    from app.api import audit, auth, dashboard, health
     from app.api import settings as settings_router
 
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
     app.include_router(settings_router.router, prefix="/api")
+    app.include_router(dashboard.router, prefix="/api")
+    app.include_router(dashboard.scheduler_router, prefix="/api")
     app.include_router(audit.router)
 
     return app

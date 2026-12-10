@@ -1,13 +1,16 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import {
+  Bell,
+  CalendarClock,
   CheckCircle,
-  Watch,
   Clock,
+  Play,
   RefreshCw,
+  Watch,
 } from "lucide-react";
 
 interface Health {
@@ -16,15 +19,19 @@ interface Health {
 interface Me {
   username: string;
 }
-interface SettingsFlag {
-  configured: boolean;
+interface DashboardSummary {
+  api: string;
+  llm_configured: boolean;
+  telegram_configured: boolean;
+  watchlist_count: number;
+  last_cycle_at: string | null;
+  alerts_today: number;
+  next_run_at: string | null;
 }
-
-type CardKind = "api" | "llm" | "telegram";
-
-type SettledResult<T> =
-  | { status: "fulfilled"; value: T }
-  | { status: "rejected"; reason: unknown };
+interface RunNowResult {
+  ran_at: string;
+  status: string;
+}
 
 function errorMessage(reason: unknown): string {
   if (reason instanceof Error) return reason.message;
@@ -32,54 +39,84 @@ function errorMessage(reason: unknown): string {
   return "Error desconocido";
 }
 
+function formatDate(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("es-DO", {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+}
+
+interface StatCardProps {
+  label: string;
+  value: string;
+  icon: ReactNode;
+  error?: string;
+}
+
+function StatCard({ label, value, icon, error }: StatCardProps) {
+  return (
+    <Card className="p-4">
+      <div className="flex items-center gap-3">
+        <div className="rounded-lg p-2 bg-tradeo-bg">{icon}</div>
+        <div className="min-w-0">
+          <p className="text-xs text-tradeo-muted">{label}</p>
+          <p className="font-medium text-tradeo-text truncate">{value}</p>
+          {error && (
+            <p className="text-xs text-red-400 truncate" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const [user, setUser] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
-  const [llm, setLlm] = useState<SettingsFlag | null>(null);
-  const [telegram, setTelegram] = useState<SettingsFlag | null>(null);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [endpointErrors, setEndpointErrors] = useState<Record<string, string>>(
     {},
   );
   const [loading, setLoading] = useState(false);
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  const [runFeedback, setRunFeedback] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     setError("");
     setLoading(true);
     setEndpointErrors({});
     try {
-      const results = await Promise.allSettled([
+      const [meResult, healthResult, summaryResult] = await Promise.allSettled([
         api<Me>("/api/auth/me"),
         api<Health>("/api/health"),
-        api<SettingsFlag>("/api/settings/llm"),
-        api<SettingsFlag>("/api/settings/telegram"),
+        api<DashboardSummary>("/api/dashboard/summary"),
       ]);
-
-      const settled: Array<SettledResult<unknown>> = results as Array<
-        SettledResult<unknown>
-      >;
 
       const nextErrors: Record<string, string> = {};
 
-      if (settled[0].status === "fulfilled") {
-        setUser((settled[0].value as Me).username);
+      if (meResult.status === "fulfilled") {
+        setUser(meResult.value.username);
       } else {
-        nextErrors.me = errorMessage(settled[0].reason);
+        nextErrors.me = errorMessage(meResult.reason);
       }
-      if (settled[1].status === "fulfilled") {
-        setHealth(settled[1].value as Health);
+      if (healthResult.status === "fulfilled") {
+        setHealth(healthResult.value);
       } else {
-        nextErrors.health = errorMessage(settled[1].reason);
+        nextErrors.health = errorMessage(healthResult.reason);
       }
-      if (settled[2].status === "fulfilled") {
-        setLlm(settled[2].value as SettingsFlag);
+      if (summaryResult.status === "fulfilled") {
+        setSummary(summaryResult.value);
       } else {
-        nextErrors.llm = errorMessage(settled[2].reason);
-      }
-      if (settled[3].status === "fulfilled") {
-        setTelegram(settled[3].value as SettingsFlag);
-      } else {
-        nextErrors.telegram = errorMessage(settled[3].reason);
+        nextErrors.summary = errorMessage(summaryResult.reason);
       }
 
       setEndpointErrors(nextErrors);
@@ -91,78 +128,32 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    let ignore = false;
-
     const run = async () => {
-      setError("");
-      setLoading(true);
-      setEndpointErrors({});
-      try {
-        const results = await Promise.allSettled([
-          api<Me>("/api/auth/me"),
-          api<Health>("/api/health"),
-          api<SettingsFlag>("/api/settings/llm"),
-          api<SettingsFlag>("/api/settings/telegram"),
-        ]);
-
-        const settled: Array<SettledResult<unknown>> = results as Array<
-          SettledResult<unknown>
-        >;
-
-        if (!ignore) {
-          const nextErrors: Record<string, string> = {};
-
-          if (settled[0].status === "fulfilled") {
-            setUser((settled[0].value as Me).username);
-          } else {
-            nextErrors.me = errorMessage(settled[0].reason);
-          }
-          if (settled[1].status === "fulfilled") {
-            setHealth(settled[1].value as Health);
-          } else {
-            nextErrors.health = errorMessage(settled[1].reason);
-          }
-          if (settled[2].status === "fulfilled") {
-            setLlm(settled[2].value as SettingsFlag);
-          } else {
-            nextErrors.llm = errorMessage(settled[2].reason);
-          }
-          if (settled[3].status === "fulfilled") {
-            setTelegram(settled[3].value as SettingsFlag);
-          } else {
-            nextErrors.telegram = errorMessage(settled[3].reason);
-          }
-
-          setEndpointErrors(nextErrors);
-        }
-      } catch (err) {
-        if (!ignore) {
-          setError(err instanceof Error ? err.message : "Error al actualizar");
-        }
-      } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
-      }
+      await refresh();
     };
+    void run();
+  }, [refresh]);
 
-    run();
-    return () => {
-      ignore = true;
-    };
-  }, []);
-
-  const statusLabel = (kind: CardKind): string => {
-    if (kind === "api") {
-      return health?.status === "ok" ? "Conectada" : "Sin respuesta";
+  const runNow = async () => {
+    setRunFeedback(null);
+    setRunning(true);
+    try {
+      const result = await api<RunNowResult>("/api/scheduler/run-now", {
+        method: "POST",
+      });
+      setRunFeedback({
+        kind: "ok",
+        text: `Ciclo ejecutado (${result.status}) a las ${formatDate(result.ran_at)}.`,
+      });
+      await refresh();
+    } catch (err) {
+      setRunFeedback({ kind: "error", text: errorMessage(err) });
+    } finally {
+      setRunning(false);
     }
-    if (kind === "llm") {
-      return llm?.configured ? "Configurado" : "No configurado";
-    }
-    return telegram?.configured ? "Configurado" : "No configurado";
   };
 
-  const failedEndpoints = Object.keys(endpointErrors);
+  const summaryError = endpointErrors.summary;
 
   return (
     <div className="space-y-6">
@@ -175,14 +166,25 @@ export default function DashboardPage() {
             {user ? `Bienvenido, ${user}` : "Sesión iniciada"}
           </p>
         </div>
-        <Button
-          onClick={refresh}
-          disabled={loading}
-          className="flex items-center gap-2"
-        >
-          <RefreshCw className="w-4 h-4" aria-hidden="true" />
-          Actualizar
-        </Button>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Button
+            onClick={runNow}
+            disabled={running || loading}
+            variant="ghost"
+            className="flex items-center gap-2"
+          >
+            <Play className="w-4 h-4" aria-hidden="true" />
+            {running ? "Ejecutando…" : "Ejecutar ciclo ahora"}
+          </Button>
+          <Button
+            onClick={refresh}
+            disabled={loading || running}
+            className="flex items-center gap-2"
+          >
+            <RefreshCw className="w-4 h-4" aria-hidden="true" />
+            Actualizar
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -194,92 +196,75 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {failedEndpoints.length > 0 && (
+      {runFeedback && (
         <div
-          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400"
-          role="alert"
+          className={`rounded-lg border p-3 text-sm ${
+            runFeedback.kind === "ok"
+              ? "border-green-500/30 bg-green-500/10 text-green-400"
+              : "border-red-500/30 bg-red-500/10 text-red-400"
+          }`}
+          role="status"
         >
-          No se pudo cargar:{ " "}
-          {failedEndpoints
-            .map((key) => {
-              const labels: Record<string, string> = {
-                me: "sesión",
-                health: "API",
-                llm: "LLM",
-                telegram: "Telegram",
-              };
-              return `${labels[key] ?? key} (${endpointErrors[key]})`;
-            })
-            .join(", ")}
+          {runFeedback.text}
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg p-2 bg-tradeo-bg">
-              <CheckCircle className="w-5 h-5 text-green-400" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs text-tradeo-muted">API conectada</p>
-              <p className="font-medium text-tradeo-text">
-                {health ? statusLabel("api") : "—"}
-              </p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg p-2 bg-tradeo-bg">
-              <CheckCircle className="w-5 h-5 text-tradeo-accent" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs text-tradeo-muted">LLM configurado</p>
-              <p className="font-medium text-tradeo-text">
-                {llm ? statusLabel("llm") : "—"}
-              </p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg p-2 bg-tradeo-bg">
-              <CheckCircle className="w-5 h-5 text-tradeo-accent" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs text-tradeo-muted">Telegram configurado</p>
-              <p className="font-medium text-tradeo-text">
-                {telegram ? statusLabel("telegram") : "—"}
-              </p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg p-2 bg-tradeo-bg">
-              <Watch className="w-5 h-5 text-tradeo-muted" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs text-tradeo-muted">Watchlist</p>
-              <p className="font-medium text-tradeo-text">0</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg p-2 bg-tradeo-bg">
-              <Clock className="w-5 h-5 text-tradeo-muted" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs text-tradeo-muted">Última ejecución</p>
-              <p className="font-medium text-tradeo-text">—</p>
-            </div>
-          </div>
-        </Card>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="API"
+          value={health ? "Conectada" : "—"}
+          icon={<CheckCircle className="w-5 h-5 text-green-400" />}
+          error={endpointErrors.health}
+        />
+        <StatCard
+          label="LLM"
+          value={
+            summary ? (summary.llm_configured ? "Configurado" : "No configurado") : "—"
+          }
+          icon={<CheckCircle className="w-5 h-5 text-tradeo-accent" />}
+          error={summaryError}
+        />
+        <StatCard
+          label="Telegram"
+          value={
+            summary
+              ? summary.telegram_configured
+                ? "Configurado"
+                : "No configurado"
+              : "—"
+          }
+          icon={<CheckCircle className="w-5 h-5 text-tradeo-accent" />}
+          error={summaryError}
+        />
+        <StatCard
+          label="Watchlist"
+          value={summary ? String(summary.watchlist_count) : "—"}
+          icon={<Watch className="w-5 h-5 text-tradeo-muted" />}
+          error={summaryError}
+        />
+        <StatCard
+          label="Última ejecución"
+          value={summary ? formatDate(summary.last_cycle_at) : "—"}
+          icon={<Clock className="w-5 h-5 text-tradeo-muted" />}
+          error={summaryError}
+        />
+        <StatCard
+          label="Alertas hoy"
+          value={summary ? String(summary.alerts_today) : "—"}
+          icon={<Bell className="w-5 h-5 text-tradeo-muted" />}
+          error={summaryError}
+        />
+        <StatCard
+          label="Próxima ejecución"
+          value={summary ? formatDate(summary.next_run_at) : "—"}
+          icon={<CalendarClock className="w-5 h-5 text-tradeo-muted" />}
+          error={summaryError}
+        />
       </div>
 
       <p className="text-xs text-tradeo-muted">
-        Watchlist y última ejecución se habilitan en la siguiente fase.
+        Fase 0: el ciclo diario es un stub y no ejecuta órdenes. Se programará
+        de lunes a viernes a las 18:15 (America/Santo_Domingo).
       </p>
     </div>
   );
