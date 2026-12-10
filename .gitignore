@@ -1,0 +1,28 @@
+# Python
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Node / Next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Runtime data and secrets
+data/
+keys/
+.env
+.env.local
+*.db
+*.db-wal
+*.db-shm
+
+# Agent scratch (SDD ledger, briefs, reports)
+.superpowers/
+
+# OS
+Thumbs.db
+.DS_Store
