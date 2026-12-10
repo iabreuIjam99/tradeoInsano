@@ -1,14 +1,8 @@
-import os
 from pathlib import Path
 
-# Base directory: the backend directory (parent of app/)
-# __file__ is app/core/paths.py, so we go up two levels to reach backend/
-_backend_dir = Path(__file__).resolve().parent.parent
+from app.core.config import settings
 
-# Data and keys directories derived from repo location (not cwd)
-data_dir = _backend_dir / "data"
-keys_dir = _backend_dir / "keys"
+_ROOT = Path(__file__).resolve().parents[3]
 
-# Ensure directories exist
-os.makedirs(data_dir, exist_ok=True)
-os.makedirs(keys_dir, exist_ok=True)
+data_dir = settings.data_dir
+keys_dir = settings.keys_dir

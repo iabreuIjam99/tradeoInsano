@@ -23,10 +23,6 @@ dependencies = [
 [project.scripts]
 tradeoinsano = "app.main:app"
 
-[tool.pytest]
-testpaths = ["tests"]
-pythonpath = "."
-rootconftest = "tests/conftest.py"
-
-[tool.ruff]
+[tool.ruff.lint]
 select = ["E", "I", "T", "F", "UP", "B"]
+ignore = ["B008"]

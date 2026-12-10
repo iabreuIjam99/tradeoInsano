@@ -1,28 +1,38 @@
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, InvalidHash, VerificationError
+from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
 
 from app.core.config import settings
 
 hasher = PasswordHasher()
 
 
-def _get_jwt_key():
-    key = os.environ.get("TRADEO_JWT_KEY")
-    if key:
-        return key.encode()
+def _get_jwt_key() -> bytes:
+    env_key = os.environ.get("TRADEO_JWT_KEY")
+    if env_key:
+        return env_key.encode()
+
     keys_dir = settings.keys_dir
     keys_dir.mkdir(parents=True, exist_ok=True)
     key_path = keys_dir / "jwt.key"
+
     if key_path.exists():
         return key_path.read_bytes()
-    import secrets
+
+    try:
+        fd = os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return key_path.read_bytes()
+
     key = secrets.token_bytes(32)
-    key_path.write_bytes(key)
-    os.chmod(key_path, 0o600)
+    try:
+        os.write(fd, key)
+    finally:
+        os.close(fd)
     return key
 
 
