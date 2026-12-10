@@ -26,7 +26,7 @@ const ITEMS: NavItem[] = [
   { key: "mesa", label: "Mesa", icon: Briefcase },
   { key: "portafolio", label: "Portafolio", icon: Building },
   { key: "tesis", label: "Tesis", icon: BookOpen },
-  { key: "mercado", label: "Mercado", icon: BarChart3 },
+  { key: "mercado", label: "Mercado", href: "/market", icon: BarChart3 },
   { key: "alertas", label: "Alertas", icon: Bell },
   { key: "reportes", label: "Reportes", icon: FileText },
   { key: "configuracion", label: "Configuración", href: "/settings", icon: Settings },
@@ -44,7 +44,11 @@ export function Sidebar() {
       <nav className="flex-1 overflow-y-auto px-3 space-y-1">
         {ITEMS.map((item) => {
           const Icon = item.icon as React.ElementType;
-          const active = Boolean(item.href && pathname === item.href);
+          const active = Boolean(
+            item.href &&
+              (pathname === item.href ||
+                pathname.startsWith(`${item.href}/`))
+          );
 
           if (item.href) {
             return (
