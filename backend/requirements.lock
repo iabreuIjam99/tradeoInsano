@@ -1,0 +1,12 @@
+# Exact versions of the runtime dependencies as installed and tested.
+# Generate/update with: pip freeze | findstr /i "fastapi uvicorn sqlalchemy
+#   pydantic-settings pyjwt argon2-cffi cryptography httpx apscheduler"
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+sqlalchemy==2.1.10
+pydantic-settings==2.16.4
+pyjwt==2.15.1
+argon2-cffi==25.1.0
+cryptography==51.0.1
+httpx==0.29.0
+apscheduler==3.11.3

@@ -1,11 +1,12 @@
-fastapi
-uvicorn[standard]
-sqlalchemy
-pydantic-settings
-pyjwt
-argon2-cffi
-cryptography
-httpx
+# Compatible ranges for the runtime dependencies. The exact versions that are
+# known to work are pinned in requirements.lock; dev-only tools live in
+# requirements-dev.txt.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+sqlalchemy>=2.0,<3
+pydantic-settings>=2.0,<3
+pyjwt>=2.8,<3
+argon2-cffi>=23,<26
+cryptography>=42,<52
+httpx>=0.27,<1
 apscheduler>=3.10,<4
-pytest
-ruff

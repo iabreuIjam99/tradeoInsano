@@ -1,7 +1,8 @@
 import re
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -13,10 +14,18 @@ from app.services.settings_status import llm_configured
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_VALID_PROVIDERS = {"ollama", "openai", "anthropic"}
+_VALID_PROVIDERS = {"ollama", "openai"}
 
 
 class LLMConfigIn(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+
+
+class LLMTestIn(BaseModel):
     provider: str | None = None
     base_url: str | None = None
     model: str | None = None
@@ -26,6 +35,7 @@ class LLMConfigIn(BaseModel):
 class TelegramConfigIn(BaseModel):
     token: str | None = None
     chat_id: int | str | None = None
+    clear_token: bool = False
 
 
 def _get_store(db: Session) -> SecretsStore:
@@ -39,11 +49,26 @@ def _mask(value: str | None) -> str:
     return "••••"
 
 
-@router.get("/llm", response_model=dict)
-def get_llm_settings(
-    h: User = Depends(get_current_user), db: Session = Depends(get_db)
-) -> dict:
-    store = _get_store(db)
+def _validate_base_url(value: str) -> None:
+    """Reject malformed URLs before they reach httpx (which would 500)."""
+    try:
+        parts = urlsplit(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid base_url") from exc
+
+    if parts.scheme not in ("http", "https"):
+        raise HTTPException(status_code=422, detail="Invalid base_url")
+    if not parts.hostname:
+        raise HTTPException(status_code=422, detail="Invalid base_url")
+    if parts.username is not None or parts.password is not None:
+        raise HTTPException(status_code=422, detail="Invalid base_url")
+    try:
+        _ = parts.port
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid base_url") from exc
+
+
+def _llm_response(store: SecretsStore) -> dict:
     provider = store.get("llm.provider")
     base_url = store.get("llm.base_url")
     model = store.get("llm.model")
@@ -53,8 +78,27 @@ def get_llm_settings(
         "base_url": base_url or None,
         "model": model or None,
         "api_key_masked": _mask(api_key),
+        "api_key_set": bool(api_key),
         "configured": llm_configured(provider, base_url, model, api_key),
     }
+
+
+def _telegram_response(store: SecretsStore) -> dict:
+    chat_id = store.get("telegram.chat_id")
+    token = store.get("telegram.token")
+    return {
+        "chat_id": chat_id or None,
+        "token_masked": _mask(token),
+        "token_set": bool(token),
+        "configured": bool(chat_id and token),
+    }
+
+
+@router.get("/llm", response_model=dict)
+def get_llm_settings(
+    h: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict:
+    return _llm_response(_get_store(db))
 
 
 @router.put("/llm", response_model=dict)
@@ -63,57 +107,56 @@ def put_llm_settings(
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    if body.provider is not None and body.provider not in _VALID_PROVIDERS:
-        raise HTTPException(status_code=422, detail="Invalid provider")
-
-    if body.base_url and not body.base_url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=422, detail="Invalid base_url")
-
     store = _get_store(db)
-    # Partial update: only overwrite fields that were sent. Never erase a
-    # stored secret when api_key is absent or empty.
+
     if body.provider is not None:
-        store.set("llm.provider", body.provider)
+        provider = body.provider.strip()
+        if provider and provider not in _VALID_PROVIDERS:
+            raise HTTPException(status_code=422, detail="Invalid provider")
+        if provider:
+            store.set("llm.provider", provider)
+        else:
+            store.delete("llm.provider")
+
     if body.base_url is not None:
-        store.set("llm.base_url", body.base_url)
+        base_url = body.base_url.strip()
+        if base_url:
+            _validate_base_url(base_url)
+            store.set("llm.base_url", base_url)
+        else:
+            store.delete("llm.base_url")
+
     if body.model is not None:
-        store.set("llm.model", body.model)
-    if body.api_key:
-        store.set("llm.api_key", body.api_key)
+        model = body.model.strip()
+        if model:
+            store.set("llm.model", model)
+        else:
+            store.delete("llm.model")
 
-    provider = store.get("llm.provider")
-    base_url = store.get("llm.base_url")
-    model = store.get("llm.model")
-    api_key = store.get("llm.api_key")
+    if body.clear_api_key:
+        store.delete("llm.api_key")
+    elif body.api_key and body.api_key.strip():
+        store.set("llm.api_key", body.api_key.strip())
 
+    result = _llm_response(store)
     record_audit(
         db,
         actor=h.username,
         action="settings.llm.updated",
-        detail={"provider": provider, "base_url": base_url, "model": model},
+        detail={
+            "provider": result["provider"],
+            "base_url": result["base_url"],
+            "model": result["model"],
+        },
     )
-
-    return {
-        "provider": provider or None,
-        "base_url": base_url or None,
-        "model": model or None,
-        "api_key_masked": _mask(api_key),
-        "configured": llm_configured(provider, base_url, model, api_key),
-    }
+    return result
 
 
 @router.get("/telegram", response_model=dict)
 def get_telegram_settings(
     h: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> dict:
-    store = _get_store(db)
-    chat_id = store.get("telegram.chat_id")
-    token = store.get("telegram.token")
-    return {
-        "chat_id": chat_id or None,
-        "token_masked": _mask(token),
-        "configured": bool(chat_id and token),
-    }
+    return _telegram_response(_get_store(db))
 
 
 @router.put("/telegram", response_model=dict)
@@ -124,45 +167,63 @@ def put_telegram_settings(
 ) -> dict:
     store = _get_store(db)
 
-    chat_id_str: str | None = None
     if body.chat_id is not None:
         chat_id_str = str(body.chat_id).strip()
         if chat_id_str:
             if not re.fullmatch(r"-?\d+", chat_id_str):
                 raise HTTPException(status_code=422, detail="chat_id must be numeric")
             store.set("telegram.chat_id", chat_id_str)
+        else:
+            store.delete("telegram.chat_id")
 
-    # Partial update: never erase a stored token when it is absent or empty.
-    if body.token:
-        store.set("telegram.token", body.token)
+    if body.clear_token:
+        store.delete("telegram.token")
+    elif body.token and body.token.strip():
+        store.set("telegram.token", body.token.strip())
 
-    chat_id = store.get("telegram.chat_id")
-    token = store.get("telegram.token")
-
+    result = _telegram_response(store)
     record_audit(
         db,
         actor=h.username,
         action="settings.telegram.updated",
-        detail={"chat_id": chat_id, "token_present": bool(token)},
+        detail={
+            "chat_id": result["chat_id"],
+            "token_present": bool(store.get("telegram.token")),
+        },
     )
+    return result
 
-    return {
-        "chat_id": chat_id or None,
-        "token_masked": _mask(token),
-        "configured": bool(chat_id and token),
-    }
+
+def _pick(body_value: str | None, stored: str | None) -> str:
+    if body_value is not None:
+        return body_value.strip()
+    return (stored or "").strip()
 
 
 @router.post("/llm/test", response_model=dict)
 def test_llm_connection(
-    h: User = Depends(get_current_user), db: Session = Depends(get_db)
+    body: LLMTestIn | None = Body(default=None),
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> dict:
+    """Probe the LLM endpoint.
+
+    An optional body lets the UI test the values currently in the form without
+    persisting them. Fields missing from the body fall back to stored values.
+    """
     store = _get_store(db)
-    base_url = store.get("llm.base_url") or ""
-    api_key = store.get("llm.api_key") or ""
+    base_url = _pick(body.base_url if body else None, store.get("llm.base_url"))
+    api_key = _pick(body.api_key if body else None, store.get("llm.api_key"))
+    if body is not None and not api_key:
+        api_key = store.get("llm.api_key") or ""
 
     if not base_url:
         return {"ok": False, "detail": "LLM not configured"}
+
+    try:
+        _validate_base_url(base_url)
+    except HTTPException:
+        return {"ok": False, "detail": "Invalid base_url"}
 
     headers: dict = {}
     if api_key:
@@ -171,7 +232,7 @@ def test_llm_connection(
     try:
         with httpx.Client(timeout=5.0) as client:
             resp = client.get(f"{base_url}/models", headers=headers)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         # Do not leak URLs with credentials or headers in the response.
         return {"ok": False, "detail": type(exc).__name__}
 

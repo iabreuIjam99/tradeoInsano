@@ -156,12 +156,13 @@ def test_llm_test_without_config_returns_ok_false(client):
 def test_validacion_provider_base_url_chat_id(client):
     auth = _auth(client)
 
-    resp = client.put(
-        "/api/settings/llm",
-        headers=auth,
-        json={"provider": "invalid_provider", "base_url": "http://x/v1"},
-    )
-    assert resp.status_code == 422
+    for provider in ("invalid_provider", "anthropic"):
+        resp = client.put(
+            "/api/settings/llm",
+            headers=auth,
+            json={"provider": provider, "base_url": "http://x/v1"},
+        )
+        assert resp.status_code == 422
 
     resp = client.put(
         "/api/settings/llm",
@@ -242,7 +243,7 @@ def test_corrupt_ciphertext_does_not_500(client, db_session):
     assert resp.json()["configured"] is False
 
 
-def test_secrets_store_delete(db_session):
+def test_secrets_store_delete(client, db_session):
     store = SecretsStore(db_session)
     store.set("some.key", "some-value")
     assert store.get("some.key") == "some-value"
@@ -269,6 +270,12 @@ def test_auditoria_sin_secretos(client):
     assert "sk-super-secreta" not in json.dumps(audit_body)
     assert "ABCdef" not in json.dumps(audit_body)
 
+    # created_at is serialized with an explicit UTC offset, like last_cycle_at.
+    assert all(
+        event["created_at"] is None or event["created_at"].endswith("+00:00")
+        for event in audit_body
+    )
+
     llm = next(a for a in audit_body if a["action"] == "settings.llm.updated")
     assert llm["detail"] == {
         "provider": "ollama",
@@ -280,3 +287,138 @@ def test_auditoria_sin_secretos(client):
         a for a in audit_body if a["action"] == "settings.telegram.updated"
     )
     assert telegram["detail"] == {"chat_id": "42", "token_present": True}
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://foo:bar:99999",
+        "http://[::1",
+        "http://user:pass@host",
+    ],
+)
+def test_put_llm_rejects_malformed_base_url(client, base_url):
+    auth = _auth(client)
+
+    resp = client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={"provider": "openai", "base_url": base_url},
+    )
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://foo:bar:99999",
+        "http://[::1",
+        "http://user:pass@host",
+    ],
+)
+def test_llm_test_with_malformed_url_never_500(client, base_url):
+    auth = _auth(client)
+
+    resp = client.post(
+        "/api/settings/llm/test",
+        headers=auth,
+        json={"provider": "openai", "base_url": base_url, "model": "m"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is False
+
+
+def test_llm_test_uses_body_without_persisting(client, monkeypatch):
+    auth = _auth(client)
+    captured = _install_fake_client(monkeypatch, status_code=200)
+
+    resp = client.post(
+        "/api/settings/llm/test",
+        headers=auth,
+        json={
+            "provider": "openai",
+            "base_url": "http://form.example/v1",
+            "model": "form-model",
+            "api_key": "sk-from-form",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    assert captured["url"] == "http://form.example/v1/models"
+    assert captured["headers"]["Authorization"] == "Bearer sk-from-form"
+
+    stored = client.get("/api/settings/llm", headers=auth).json()
+    assert stored["base_url"] is None
+    assert stored["configured"] is False
+
+
+def test_llm_test_body_error_is_soft(client, monkeypatch):
+    auth = _auth(client)
+    _install_fake_client(monkeypatch, status_code=503)
+
+    resp = client.post(
+        "/api/settings/llm/test",
+        headers=auth,
+        json={"base_url": "http://form.example/v1"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": False, "detail": "HTTP 503"}
+
+
+def test_empty_values_clear_non_secret_fields(client):
+    auth = _auth(client)
+    _configure_llm(client, auth)
+
+    resp = client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={"provider": "", "base_url": "", "model": ""},
+    )
+    assert resp.status_code == 200
+
+    body = client.get("/api/settings/llm", headers=auth).json()
+    assert body["provider"] is None
+    assert body["base_url"] is None
+    assert body["model"] is None
+    assert body["configured"] is False
+
+
+def test_clear_flags_delete_secrets(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "gpt-x",
+            "api_key": "sk-super-secreta-1234",
+        },
+    )
+    client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "12345:ABCdef", "chat_id": "42"},
+    )
+
+    resp = client.put(
+        "/api/settings/llm", headers=auth, json={"clear_api_key": True}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["api_key_masked"] == "••••"
+    assert resp.json()["configured"] is False
+
+    resp = client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"chat_id": "", "clear_token": True},
+    )
+    assert resp.status_code == 200
+    body = client.get("/api/settings/telegram", headers=auth).json()
+    assert body["chat_id"] is None
+    assert body["token_masked"] == "••••"
+    assert body["configured"] is False

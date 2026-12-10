@@ -37,12 +37,34 @@ def test_token_expirado_returns_401(client):
 def test_setup_race_returns_409(client, monkeypatch):
     client.post("/api/auth/setup", json={"password": "secreto123"})
 
+    # Simulate the race: the user exists in the DB, but the previous lookup
+    # does not see it, so the conflict can only come from the commit.
+    monkeypatch.setattr("sqlalchemy.orm.Query.first", lambda self: None)
+
+    called: list[bool] = []
+
     def boom(self):
+        called.append(True)
         raise IntegrityError("insert", {}, Exception("duplicate"))
 
     monkeypatch.setattr("sqlalchemy.orm.Session.commit", boom)
     r = client.post("/api/auth/setup", json={"password": "secreto123"})
     assert r.status_code == 409
+    assert r.json()["detail"] == "User already exists"
+    assert called == [True]
+
+
+def test_token_without_sub_returns_401(client):
+    _token(client)
+    token = jwt.encode(
+        {"exp": datetime.now(UTC) + timedelta(minutes=5)},
+        JWT_KEY,
+        algorithm="HS256",
+    )
+    response = client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 401
 
 
 def test_jwt_key_persiste(tmp_path, monkeypatch):

@@ -21,6 +21,24 @@ type FastAPIErrorDetail = Array<{
   type?: string;
 }>;
 
+// Frequent backend details localized for the UI. Unknown details fall through
+// so developers still see the raw message.
+const DETAIL_MESSAGES: Record<string, string> = {
+  "Invalid credentials": "Contraseña incorrecta.",
+  "LLM not configured": "El proveedor LLM no está configurado.",
+  "A cycle is already running": "Ya hay un ciclo en ejecución.",
+  "Too many login attempts": "Demasiados intentos. Espera un minuto.",
+  "Invalid base_url": "La URL base no es válida.",
+  "Invalid provider": "Proveedor no válido.",
+  "chat_id must be numeric": "El chat ID debe ser numérico.",
+  "User already exists": "El acceso ya está configurado.",
+  "Invalid or expired token": "Sesión no válida o expirada.",
+};
+
+export function localizeDetail(detail: string): string {
+  return DETAIL_MESSAGES[detail] ?? detail;
+}
+
 function formatFastAPIErrors(detail: unknown): string {
   if (!Array.isArray(detail)) return "";
   const items = detail as FastAPIErrorDetail;
@@ -36,10 +54,10 @@ function formatFastAPIErrors(detail: unknown): string {
 async function readDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
-    if (typeof body === "string") return body;
+    if (typeof body === "string") return localizeDetail(body);
     if (body !== null && typeof body === "object") {
-      if (typeof body.detail === "string") return body.detail;
-      if (typeof body.message === "string") return body.message;
+      if (typeof body.detail === "string") return localizeDetail(body.detail);
+      if (typeof body.message === "string") return localizeDetail(body.message);
       if (Array.isArray(body.detail)) {
         return formatFastAPIErrors(body.detail);
       }
@@ -47,7 +65,7 @@ async function readDetail(response: Response): Promise<string> {
   } catch {
     // El cuerpo no es JSON; se usa el statusText por defecto.
   }
-  return response.statusText;
+  return localizeDetail(response.statusText);
 }
 
 export interface ApiInit extends RequestInit {

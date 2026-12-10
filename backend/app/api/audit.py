@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
@@ -17,7 +17,16 @@ class AuditEventOut(BaseModel):
     actor: str
     action: str
     detail: dict
-    created_at: datetime | None
+    created_at: str | None
+
+
+def _as_utc_iso(value: datetime | None) -> str | None:
+    """Serialize a datetime, assuming UTC when SQLite drops the timezone."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def _parse_detail(raw: str | None) -> dict:
@@ -43,7 +52,7 @@ def get_audit_log(
             actor=item.actor,
             action=item.action,
             detail=_parse_detail(item.detail_json),
-            created_at=item.created_at,
+            created_at=_as_utc_iso(item.created_at),
         )
         for item in items
     ]
