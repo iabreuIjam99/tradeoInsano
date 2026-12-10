@@ -25,6 +25,17 @@ def client():
 
 
 @pytest.fixture()
+def db(client):
+    from app.core.db import SessionLocal
+
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture()
 def db_session():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)

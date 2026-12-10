@@ -48,13 +48,17 @@ def create_app() -> FastAPI:
     )
 
     from app.api import audit, auth, dashboard, health
+    from app.api import market as market_router
     from app.api import settings as settings_router
+    from app.api import watchlist as watchlist_router
 
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
     app.include_router(settings_router.router, prefix="/api")
     app.include_router(dashboard.router, prefix="/api")
     app.include_router(dashboard.scheduler_router, prefix="/api")
+    app.include_router(market_router.router, prefix="/api")
+    app.include_router(watchlist_router.router, prefix="/api")
     app.include_router(audit.router)
 
     return app
