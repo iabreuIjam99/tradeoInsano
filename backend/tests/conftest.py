@@ -3,12 +3,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-@pytest.fixture(scope="module", autouse=True)
-def client():
+@pytest.fixture(scope="function", autouse=True)
+def client(monkeypatch):
     """Provide a test client with a temporary isolated database.
     
     Sets TRADEO_DATABASE_URL env var to a test DB path before importing app.
     Never touches the real data/tradeoinsano.db.
+    Uses function scope with lifespan context manager.
     """
     # Path for test DB: project/data/test-tradeoinsano.db
     base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project root
@@ -22,7 +23,8 @@ def client():
     from app.main import create_app
     app = create_app()
     
-    yield TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
     
     # Cleanup: remove test DB file if it exists
     if os.path.exists(tmp_db):

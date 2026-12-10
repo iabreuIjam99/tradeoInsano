@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import VerifyMismatchError, InvalidHash, VerificationError
 
 from app.core.config import settings
 
@@ -36,7 +36,7 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed: str) -> bool:
     try:
         return hasher.verify(hashed, password)
-    except VerifyMismatchError:
+    except (VerifyMismatchError, InvalidHash, VerificationError):
         return False
 
 
