@@ -6,6 +6,6 @@ pyjwt
 argon2-cffi
 cryptography
 httpx
-apscheduler
+apscheduler>=3.10,<4
 pytest
 ruff

@@ -84,54 +84,49 @@ export default function DashboardPage() {
   );
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState("");
   const [runFeedback, setRunFeedback] = useState<{
     kind: "ok" | "error";
     text: string;
   } | null>(null);
 
-  const refresh = useCallback(async () => {
-    setError("");
-    setLoading(true);
-    setEndpointErrors({});
-    try {
+  const refresh = useCallback(
+    async (shouldApply: () => boolean = () => true, signal?: AbortSignal) => {
+      setLoading(true);
+      setEndpointErrors({});
       const [meResult, healthResult, summaryResult] = await Promise.allSettled([
-        api<Me>("/api/auth/me"),
-        api<Health>("/api/health"),
-        api<DashboardSummary>("/api/dashboard/summary"),
+        api<Me>("/api/auth/me", { signal }),
+        api<Health>("/api/health", { signal }),
+        api<DashboardSummary>("/api/dashboard/summary", { signal }),
       ]);
 
-      const nextErrors: Record<string, string> = {};
+      if (!shouldApply()) return;
 
-      if (meResult.status === "fulfilled") {
-        setUser(meResult.value.username);
-      } else {
-        nextErrors.me = errorMessage(meResult.reason);
-      }
-      if (healthResult.status === "fulfilled") {
-        setHealth(healthResult.value);
-      } else {
-        nextErrors.health = errorMessage(healthResult.reason);
-      }
-      if (summaryResult.status === "fulfilled") {
-        setSummary(summaryResult.value);
-      } else {
-        nextErrors.summary = errorMessage(summaryResult.reason);
-      }
+      const nextErrors: Record<string, string> = {};
+      const hadUser = meResult.status === "fulfilled";
+      const hadHealth = healthResult.status === "fulfilled";
+      const hadSummary = summaryResult.status === "fulfilled";
+
+      setUser(hadUser ? meResult.value.username : null);
+      setHealth(hadHealth ? healthResult.value : null);
+      setSummary(hadSummary ? summaryResult.value : null);
+
+      if (!hadUser) nextErrors.me = errorMessage(meResult.reason);
+      if (!hadHealth) nextErrors.health = errorMessage(healthResult.reason);
+      if (!hadSummary) nextErrors.summary = errorMessage(summaryResult.reason);
 
       setEndpointErrors(nextErrors);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error al actualizar");
-    } finally {
       setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
     const run = async () => {
-      await refresh();
+      await refresh(() => !controller.signal.aborted, controller.signal);
     };
     void run();
+    return () => controller.abort();
   }, [refresh]);
 
   const runNow = async () => {
@@ -162,8 +157,17 @@ export default function DashboardPage() {
           <h1 className="text-xl font-semibold text-tradeo-text">
             Panel de operaciones
           </h1>
-          <p className="text-tradeo-muted">
-            {user ? `Bienvenido, ${user}` : "Sesión iniciada"}
+          <p
+            className={
+              endpointErrors.me ? "text-sm text-red-400" : "text-tradeo-muted"
+            }
+            role={endpointErrors.me ? "alert" : undefined}
+          >
+            {user
+              ? `Bienvenido, ${user}`
+              : endpointErrors.me
+                ? `No se pudo cargar la sesión: ${endpointErrors.me}`
+                : "Sesión iniciada"}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2">
@@ -177,7 +181,7 @@ export default function DashboardPage() {
             {running ? "Ejecutando…" : "Ejecutar ciclo ahora"}
           </Button>
           <Button
-            onClick={refresh}
+            onClick={() => void refresh()}
             disabled={loading || running}
             className="flex items-center gap-2"
           >
@@ -187,12 +191,12 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {error && (
+      {summaryError && (
         <div
-          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400"
           role="alert"
         >
-          {error}
+          No se pudo cargar el resumen del panel: {summaryError}
         </div>
       )}
 
@@ -212,7 +216,9 @@ export default function DashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="API"
-          value={health ? "Conectada" : "—"}
+          value={
+            health ? "Conectada" : endpointErrors.health ? "Sin respuesta" : "—"
+          }
           icon={<CheckCircle className="w-5 h-5 text-green-400" />}
           error={endpointErrors.health}
         />
@@ -222,7 +228,6 @@ export default function DashboardPage() {
             summary ? (summary.llm_configured ? "Configurado" : "No configurado") : "—"
           }
           icon={<CheckCircle className="w-5 h-5 text-tradeo-accent" />}
-          error={summaryError}
         />
         <StatCard
           label="Telegram"
@@ -234,31 +239,26 @@ export default function DashboardPage() {
               : "—"
           }
           icon={<CheckCircle className="w-5 h-5 text-tradeo-accent" />}
-          error={summaryError}
         />
         <StatCard
           label="Watchlist"
           value={summary ? String(summary.watchlist_count) : "—"}
           icon={<Watch className="w-5 h-5 text-tradeo-muted" />}
-          error={summaryError}
         />
         <StatCard
           label="Última ejecución"
           value={summary ? formatDate(summary.last_cycle_at) : "—"}
           icon={<Clock className="w-5 h-5 text-tradeo-muted" />}
-          error={summaryError}
         />
         <StatCard
           label="Alertas hoy"
           value={summary ? String(summary.alerts_today) : "—"}
           icon={<Bell className="w-5 h-5 text-tradeo-muted" />}
-          error={summaryError}
         />
         <StatCard
           label="Próxima ejecución"
           value={summary ? formatDate(summary.next_run_at) : "—"}
           icon={<CalendarClock className="w-5 h-5 text-tradeo-muted" />}
-          error={summaryError}
         />
       </div>
 

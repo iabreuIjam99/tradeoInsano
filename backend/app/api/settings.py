@@ -9,6 +9,7 @@ from app.api.deps import get_current_user, get_db
 from app.models.user import User
 from app.services.audit import record_audit
 from app.services.secrets_store import SecretsStore
+from app.services.settings_status import llm_configured
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -38,18 +39,6 @@ def _mask(value: str | None) -> str:
     return "••••"
 
 
-def _llm_configured(
-    provider: str | None,
-    base_url: str | None,
-    model: str | None,
-    api_key: str | None,
-) -> bool:
-    # Ollama runs locally and does not require an API key.
-    if provider == "ollama":
-        return bool(provider and base_url and model)
-    return bool(provider and base_url and model and api_key)
-
-
 @router.get("/llm", response_model=dict)
 def get_llm_settings(
     h: User = Depends(get_current_user), db: Session = Depends(get_db)
@@ -64,7 +53,7 @@ def get_llm_settings(
         "base_url": base_url or None,
         "model": model or None,
         "api_key_masked": _mask(api_key),
-        "configured": _llm_configured(provider, base_url, model, api_key),
+        "configured": llm_configured(provider, base_url, model, api_key),
     }
 
 
@@ -109,7 +98,7 @@ def put_llm_settings(
         "base_url": base_url or None,
         "model": model or None,
         "api_key_masked": _mask(api_key),
-        "configured": _llm_configured(provider, base_url, model, api_key),
+        "configured": llm_configured(provider, base_url, model, api_key),
     }
 
 
