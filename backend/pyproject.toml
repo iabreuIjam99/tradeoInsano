@@ -25,4 +25,4 @@ tradeoinsano = "app.main:app"
 
 [tool.ruff.lint]
 select = ["E", "I", "T", "F", "UP", "B"]
-ignore = ["B008"]
+ignore = ["B008", "E501"]

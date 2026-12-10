@@ -29,10 +29,13 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    from app.api import auth, health
+    from app.api import audit, auth, health
+    from app.api import settings as settings_router
 
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
+    app.include_router(settings_router.router, prefix="/api")
+    app.include_router(audit.router)
 
     return app
 

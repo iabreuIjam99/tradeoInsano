@@ -3,15 +3,15 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_ROOT = Path(__file__).resolve().parents[3]
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
-    data_dir: Path = Field(default_factory=lambda: _ROOT / "data")
-    keys_dir: Path = Field(default_factory=lambda: _ROOT / "keys")
+    data_dir: Path = Field(default_factory=lambda: _PROJECT_ROOT / "data")
+    keys_dir: Path = Field(default_factory=lambda: _PROJECT_ROOT / "keys")
     database_url: str = Field(
         default_factory=lambda: (
-            f"sqlite:///{(_ROOT / 'data' / 'tradeoinsano.db').as_posix()}"
+            f"sqlite:///{(_PROJECT_ROOT / 'data' / 'tradeoinsano.db').as_posix()}"
         )
     )
     jwt_expire_minutes: int = 720
