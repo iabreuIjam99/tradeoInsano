@@ -1,13 +1,15 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
-from sqlalchemy.orm import Session
+
+from argon2.exceptions import VerifyMismatchError
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.db import SessionLocal
-from app.core.security import hash_password, verify_password, create_token, decode_token
 from app.core.paths import data_dir, keys_dir
+from app.core.security import create_token, decode_token, hash_password, verify_password
 from app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -73,7 +75,7 @@ def me(request: Request, db=Depends(get_db)):
         raise HTTPException(status_code=401, detail="Missing token")
     try:
         username = decode_token(token)
-    except Exception:
+    except VerifyMismatchError:
         raise HTTPException(status_code=401, detail="Invalid token")
     user = get_user(db, username)
     if not user:

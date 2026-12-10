@@ -1,15 +1,12 @@
-from app.core.config import settings
-from app.core.db import engine, Base, get_db
-from app.core.security import create_token, decode_token, verify_password, hash_password
-from app.core.paths import data_dir, keys_dir
-from fastapi import FastAPI, Depends, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
-from typing import Optional
 import os
-import jwt
 
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.db import Base, engine
+from app.core.paths import data_dir, keys_dir
 
 # Ensure directories exist
 data_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +54,7 @@ def create_app() -> FastAPI:
     )
 
     # Import and include routers
-    from app.api import health, auth
+    from app.api import auth, health
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
 

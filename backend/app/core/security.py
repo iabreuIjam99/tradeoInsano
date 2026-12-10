@@ -1,9 +1,10 @@
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-import jwt
-import os
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 hasher = PasswordHasher()
 
@@ -37,7 +38,7 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 def create_token(subject: str) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expire = now + timedelta(minutes=720)
     to_encode = {"sub": subject, "exp": expire, "iat": now}
     return jwt.encode(to_encode, JWT_KEY, algorithm="HS256")
