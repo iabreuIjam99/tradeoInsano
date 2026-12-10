@@ -84,6 +84,9 @@ def test_seed_and_watchlist(client):
     aapl = next(item for item in items if item["symbol"] == "AAPL")
     assert aapl["stale"] is True
 
+    summary = client.get("/api/dashboard/summary", headers=headers).json()
+    assert summary["watchlist_count"] == 12
+
 
 def test_bars_indicators_and_chart(client, db):
     headers = auth_headers(client)

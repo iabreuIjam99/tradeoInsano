@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models.audit import AuditEvent
 from app.models.user import User
+from app.models.watchlist import WatchlistItem
 from app.services.scheduler import DAILY_CYCLE_JOB_ID, cycle_lock, run_daily_cycle
 from app.services.secrets_store import SecretsStore
 from app.services.settings_status import llm_configured
@@ -86,11 +87,17 @@ def get_summary(
         if job is not None and job.next_run_time is not None:
             next_run_at = job.next_run_time.isoformat()
 
+    watchlist_count = 0
+    try:
+        watchlist_count = db.query(WatchlistItem).count()
+    except SQLAlchemyError:
+        logger.exception("Could not count the watchlist for the dashboard")
+
     return {
         "api": "ok",
         "llm_configured": llm_configured(provider, base_url, model, api_key),
         "telegram_configured": bool(telegram_token and telegram_chat_id),
-        "watchlist_count": 0,
+        "watchlist_count": watchlist_count,
         "last_cycle_at": _last_cycle_at(last_cycle),
         "alerts_today": 0,
         "next_run_at": next_run_at,
