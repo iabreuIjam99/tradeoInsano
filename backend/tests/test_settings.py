@@ -1,22 +1,69 @@
+import json
+from types import SimpleNamespace
+
 import httpx
-from sqlalchemy import text
+import pytest
+
+from app.core.crypto import decrypt
+from app.models.app_setting import AppSetting
+from app.services.secrets_store import SecretsStore
+
+
+def _auth(client) -> dict:
+    client.post("/api/auth/setup", json={"password": "secreto123"})
+    resp = client.post("/api/auth/login", json={"password": "secreto123"})
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _configure_llm(client, auth: dict, api_key: str = "sk-test-key") -> None:
+    client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={
+            "provider": "ollama",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "qwen2.5:7b",
+            "api_key": api_key,
+        },
+    )
+
+
+def _install_fake_client(monkeypatch, *, status_code: int = 200, exc=None) -> dict:
+    captured: dict = {}
+
+    class FakeClient:
+        def __init__(self, timeout=None):
+            captured["timeout"] = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, headers=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            if exc is not None:
+                raise exc
+            return SimpleNamespace(status_code=status_code)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    return captured
 
 
 def test_secret_encrypted_at_rest(client, db_session):
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    token = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {token}"}
-    client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "ollama",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-super-secreta-1234"})
-    row = db_session.execute(text(
-        "select value_enc from app_settings where key='llm.api_key'"
-    )).scalar_one()
-    assert "sk-super-secreta-1234" not in row
-    body = client.get("/api/settings/llm", headers=auth_header).json()
+    auth = _auth(client)
+    _configure_llm(client, auth, api_key="sk-super-secreta-1234")
+
+    row = db_session.get(AppSetting, "llm.api_key")
+    assert row is not None
+    assert "sk-super-secreta-1234" not in row.value_enc
+    assert row.value_enc.startswith("gAAAAA")
+    assert decrypt(row.value_enc) == "sk-super-secreta-1234"
+
+    body = client.get("/api/settings/llm", headers=auth).json()
     assert body["api_key_masked"].endswith("1234")
     assert "sk-super-secreta" not in str(body)
 
@@ -24,158 +71,212 @@ def test_secret_encrypted_at_rest(client, db_session):
 def test_settings_require_auth(client):
     assert client.get("/api/settings/llm").status_code == 401
     assert client.get("/api/settings/telegram").status_code == 401
+    resp = client.put("/api/settings/llm", json={"provider": "ollama"})
+    assert resp.status_code == 401
+    assert client.put("/api/settings/telegram", json={}).status_code == 401
+    assert client.get("/api/audit").status_code == 401
 
 
 def test_telegram_masked(client):
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    t = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {t}"}
-    put_json = {"token": "123456:ABCdef", "chat_id": "42"}
-    client.put("/api/settings/telegram", headers=auth_header, json=put_json)
-    body = client.get("/api/settings/telegram", headers=auth_header).json()
+    auth = _auth(client)
+    client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "123456:ABCdef", "chat_id": "42"},
+    )
+    body = client.get("/api/settings/telegram", headers=auth).json()
     assert body["chat_id"] == "42"
+    assert body["token_masked"] == "••••Cdef"
     assert "ABCdef" not in str(body)
 
 
+def test_short_secret_masked_fully(client):
+    auth = _auth(client)
+    _configure_llm(client, auth, api_key="abc")
+    body = client.get("/api/settings/llm", headers=auth).json()
+    assert body["api_key_masked"] == "••••"
+
+
 def test_llm_test_endpoint_mockeado(client, monkeypatch):
-    """Test POST /api/settings/llm/test with httpx mocked - no real network."""
-    # First configure the LLM settings
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    token = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {token}"}
-    client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "ollama",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-test-key"})
+    auth = _auth(client)
+    _configure_llm(client, auth, api_key="sk-test-key")
+    captured = _install_fake_client(monkeypatch, status_code=200)
 
-    # Now test the test endpoint with httpx mocked
-    # Mock httpx.Client.get to return 200
-    mock_resp = type(
-        "MockResp",
-        (),
-        {
-            "status_code": 200,
-            "json": lambda self: {"models": [{"name": "test-model"}]},
-        },
-    )()
+    result = client.post("/api/settings/llm/test", headers=auth)
 
-    def mock_get(self, url, headers=None, **kwargs):
-        return mock_resp
-
-    monkeypatch.setattr(httpx.Client, 'get', mock_get)
-
-    result = client.post("/api/settings/llm/test", headers=auth_header)
     assert result.status_code == 200
     body = result.json()
     assert body["ok"] is True
     assert "detail" in body
+    assert captured["url"].endswith("/models")
+    assert captured["headers"]["Authorization"] == "Bearer sk-test-key"
+    assert captured["timeout"] == 5.0
 
 
 def test_llm_test_endpoint_mockeado_error(client, monkeypatch):
-    """Test POST /api/settings/llm/test with httpx mocked - error case."""
-    # First configure the LLM settings
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    token = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {token}"}
-    client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "ollama",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-test-key"})
+    auth = _auth(client)
+    _configure_llm(client, auth)
+    _install_fake_client(monkeypatch, status_code=404)
 
-    # Now test the test endpoint with httpx mocked to return error
-    # Mock httpx.Client.get to return 404
-    mock_resp = type(
-        "MockResp",
-        (),
-        {
-            "status_code": 404,
-            "json": lambda self: {"error": "not found"},
-        },
-    )()
+    result = client.post("/api/settings/llm/test", headers=auth)
 
-    def mock_get(self, url, headers=None, **kwargs):
-        return mock_resp
-
-    monkeypatch.setattr(httpx.Client, 'get', mock_get)
-
-    result = client.post("/api/settings/llm/test", headers=auth_header)
     assert result.status_code == 200
     body = result.json()
     assert body["ok"] is False
-    assert "detail" in body
+    assert body["detail"] == "HTTP 404"
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (httpx.TimeoutException("timeout"), "TimeoutException"),
+        (httpx.ConnectError("connect"), "ConnectError"),
+    ],
+)
+def test_llm_test_http_errors_are_soft(client, monkeypatch, exc, expected):
+    auth = _auth(client)
+    _configure_llm(client, auth)
+    _install_fake_client(monkeypatch, exc=exc)
+
+    result = client.post("/api/settings/llm/test", headers=auth)
+
+    assert result.status_code == 200
+    assert result.json() == {"ok": False, "detail": expected}
+
+
+def test_llm_test_without_config_returns_ok_false(client):
+    auth = _auth(client)
+
+    result = client.post("/api/settings/llm/test", headers=auth)
+
+    assert result.status_code == 200
+    assert result.json() == {"ok": False, "detail": "LLM not configured"}
 
 
 def test_validacion_provider_base_url_chat_id(client):
-    """Validation tests for provider, base_url, and chat_id."""
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    token = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {token}"}
+    auth = _auth(client)
 
-    # Test invalid provider
-    resp = client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "invalid_provider",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-test1234"})
+    resp = client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={"provider": "invalid_provider", "base_url": "http://x/v1"},
+    )
     assert resp.status_code == 422
 
-    # Test non-http base_url
-    resp = client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "ollama",
-        "base_url": "ftp://invalid.example.com",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-test1234"})
+    resp = client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={"provider": "ollama", "base_url": "ftp://invalid.example.com"},
+    )
     assert resp.status_code == 422
 
-    # Test non-numeric chat_id for telegram
-    resp = client.put("/api/settings/telegram", headers=auth_header, json={
-        "token": "12345:ABCdef",
-        "chat_id": "not-numeric"})
+    resp = client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "12345:ABCdef", "chat_id": "not-numeric"},
+    )
     assert resp.status_code == 422
 
 
-def test_auditoria_sin_secretos(client, db_session):
-    """Audit records should not contain secrets after PUT operations."""
-    # First configure LLM and Telegram settings
-    client.post("/api/auth/setup", json={"password": "secreto123"})
-    login_resp = client.post("/api/auth/login", json={"password": "secreto123"})
-    token = login_resp.json()["access_token"]
-    auth_header = {"Authorization": f"Bearer {token}"}
+@pytest.mark.parametrize("chat_id", [42, -1001234567890])
+def test_chat_id_accepts_ints_and_negatives(client, chat_id):
+    auth = _auth(client)
 
-    # Put LLM settings
-    client.put("/api/settings/llm", headers=auth_header, json={
-        "provider": "ollama",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen2.5:7b",
-        "api_key": "sk-super-secreta-1234"})
+    resp = client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "12345:ABCdef", "chat_id": chat_id},
+    )
 
-    # Put Telegram settings
-    client.put("/api/settings/telegram", headers=auth_header, json={
-        "token": "12345:ABCdef",
-        "chat_id": "42"})
+    assert resp.status_code == 200
+    assert resp.json()["chat_id"] == str(chat_id)
+    body = client.get("/api/settings/telegram", headers=auth).json()
+    assert body["chat_id"] == str(chat_id)
 
-    # Check audit endpoints (with authentication)
-    audit_resp = client.get("/api/audit?limit=50", headers=auth_header)
+
+def test_partial_put_keeps_llm_secret(client):
+    auth = _auth(client)
+    _configure_llm(client, auth, api_key="sk-super-secreta-1234")
+
+    resp = client.put(
+        "/api/settings/llm", headers=auth, json={"model": "otro-modelo"}
+    )
+    assert resp.status_code == 200
+
+    # Also an explicit empty value must not erase the stored secret.
+    client.put("/api/settings/llm", headers=auth, json={"api_key": ""})
+
+    body = client.get("/api/settings/llm", headers=auth).json()
+    assert body["model"] == "otro-modelo"
+    assert body["configured"] is True
+    assert body["api_key_masked"] == "••••1234"
+
+
+def test_partial_put_keeps_telegram_token(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "12345:ABCdef", "chat_id": "42"},
+    )
+
+    resp = client.put(
+        "/api/settings/telegram", headers=auth, json={"chat_id": "43"}
+    )
+    assert resp.status_code == 200
+
+    body = client.get("/api/settings/telegram", headers=auth).json()
+    assert body["chat_id"] == "43"
+    assert body["configured"] is True
+    assert "ABCdef" not in str(body)
+
+
+def test_corrupt_ciphertext_does_not_500(client, db_session):
+    auth = _auth(client)
+    db_session.add(AppSetting(key="llm.api_key", value_enc="not-a-fernet-token"))
+    db_session.commit()
+
+    resp = client.get("/api/settings/llm", headers=auth)
+
+    assert resp.status_code == 200
+    assert resp.json()["configured"] is False
+
+
+def test_secrets_store_delete(db_session):
+    store = SecretsStore(db_session)
+    store.set("some.key", "some-value")
+    assert store.get("some.key") == "some-value"
+
+    store.delete("some.key")
+
+    assert store.get("some.key") is None
+
+
+def test_auditoria_sin_secretos(client):
+    auth = _auth(client)
+    _configure_llm(client, auth, api_key="sk-super-secreta-1234")
+    client.put(
+        "/api/settings/telegram",
+        headers=auth,
+        json={"token": "12345:ABCdef", "chat_id": 42},
+    )
+
+    audit_resp = client.get("/api/audit?limit=50", headers=auth)
     assert audit_resp.status_code == 200
     audit_body = audit_resp.json()
     assert len(audit_body) > 0
 
-    # Find setting-related audit entries
-    setting_audits = [
-        a for a in audit_body if "settings" in a.get("action", "").lower()
-    ]
-    assert len(setting_audits) > 0
+    assert "sk-super-secreta" not in json.dumps(audit_body)
+    assert "ABCdef" not in json.dumps(audit_body)
 
-    # Verify no secrets in audit detail
-    for audit_entry in setting_audits:
-        detail = audit_entry.get("detail", {})
-        # Should not contain the full api_key or token
-        assert "sk-super-secreta" not in str(detail)
-        assert "ABCdef" not in str(detail)
-        assert "api_key" not in str(detail).lower() or detail.get("api_key") is None
+    llm = next(a for a in audit_body if a["action"] == "settings.llm.updated")
+    assert llm["detail"] == {
+        "provider": "ollama",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "qwen2.5:7b",
+    }
+
+    telegram = next(
+        a for a in audit_body if a["action"] == "settings.telegram.updated"
+    )
+    assert telegram["detail"] == {"chat_id": "42", "token_present": True}

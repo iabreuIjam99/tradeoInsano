@@ -1,4 +1,8 @@
+import json
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -8,21 +12,38 @@ from app.models.user import User
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
 
-@router.get("", response_model=list)
+class AuditEventOut(BaseModel):
+    id: int
+    actor: str
+    action: str
+    detail: dict
+    created_at: datetime | None
+
+
+def _parse_detail(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+@router.get("", response_model=list[AuditEventOut])
 def get_audit_log(
     limit: int = Query(default=50, ge=1, le=200),
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> list:
+) -> list[AuditEventOut]:
     items = db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(limit).all()
-    
-    result = []
-    for item in items:
-        result.append({
-            "id": item.id,
-            "actor": item.actor,
-            "action": item.action,
-            "detail": item.detail_json,
-            "created_at": item.created_at.isoformat() if item.created_at else None,
-        })
-    return result
+    return [
+        AuditEventOut(
+            id=item.id,
+            actor=item.actor,
+            action=item.action,
+            detail=_parse_detail(item.detail_json),
+            created_at=item.created_at,
+        )
+        for item in items
+    ]

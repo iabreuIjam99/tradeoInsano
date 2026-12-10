@@ -1,5 +1,8 @@
+import re
+
 import httpx
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -9,9 +12,42 @@ from app.services.secrets_store import SecretsStore
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
+_VALID_PROVIDERS = {"ollama", "openai", "anthropic"}
+
+
+class LLMConfigIn(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class TelegramConfigIn(BaseModel):
+    token: str | None = None
+    chat_id: int | str | None = None
+
 
 def _get_store(db: Session) -> SecretsStore:
     return SecretsStore(db)
+
+
+def _mask(value: str | None) -> str:
+    """Return a masked representation: "••••" plus the last 4 chars."""
+    if value and len(value) > 4:
+        return "••••" + value[-4:]
+    return "••••"
+
+
+def _llm_configured(
+    provider: str | None,
+    base_url: str | None,
+    model: str | None,
+    api_key: str | None,
+) -> bool:
+    # Ollama runs locally and does not require an API key.
+    if provider == "ollama":
+        return bool(provider and base_url and model)
+    return bool(provider and base_url and model and api_key)
 
 
 @router.get("/llm", response_model=dict)
@@ -23,67 +59,57 @@ def get_llm_settings(
     base_url = store.get("llm.base_url")
     model = store.get("llm.model")
     api_key = store.get("llm.api_key")
-    configured = bool(provider and base_url and model and api_key)
-    # Masked: "••••" + last 4, or "••••" if len <= 4
-    if api_key and len(api_key) > 4:
-        masked = "••••" + api_key[-4:]
-    else:
-        masked = "••••"
     return {
         "provider": provider or None,
         "base_url": base_url or None,
         "model": model or None,
-        "api_key_masked": masked,
-        "configured": configured,
+        "api_key_masked": _mask(api_key),
+        "configured": _llm_configured(provider, base_url, model, api_key),
     }
 
 
 @router.put("/llm", response_model=dict)
 def put_llm_settings(
-    body: dict = Body(...),
+    body: LLMConfigIn,
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    provider = body.get("provider")
-    base_url = body.get("base_url")
-    model = body.get("model")
-    api_key = body.get("api_key")
-
-    if provider not in {"ollama", "openai", "anthropic"}:
+    if body.provider is not None and body.provider not in _VALID_PROVIDERS:
         raise HTTPException(status_code=422, detail="Invalid provider")
 
-    if base_url and not base_url.startswith(("http://", "https://")):
+    if body.base_url and not body.base_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=422, detail="Invalid base_url")
 
     store = _get_store(db)
-    if api_key is not None:
-        store.set("llm.api_key", str(api_key))
-    else:
-        store.set("llm.api_key", "")
-    store.set("llm.provider", str(provider) if provider else "")
-    store.set("llm.base_url", str(base_url) if base_url else "")
-    store.set("llm.model", str(model) if model else "")
+    # Partial update: only overwrite fields that were sent. Never erase a
+    # stored secret when api_key is absent or empty.
+    if body.provider is not None:
+        store.set("llm.provider", body.provider)
+    if body.base_url is not None:
+        store.set("llm.base_url", body.base_url)
+    if body.model is not None:
+        store.set("llm.model", body.model)
+    if body.api_key:
+        store.set("llm.api_key", body.api_key)
 
-    # Audit: record without the secret
-    detail = {
-        "provider": provider,
-        "base_url": base_url,
-        "model": model,
-    }
-    record_audit(db, actor=h.username, action="settings.llm.updated", detail=detail)
+    provider = store.get("llm.provider")
+    base_url = store.get("llm.base_url")
+    model = store.get("llm.model")
+    api_key = store.get("llm.api_key")
 
-    # Return masked response
-    api_key_val = store.get("llm.api_key")
-    if api_key_val and len(api_key_val) > 4:
-        masked = "••••" + api_key_val[-4:]
-    else:
-        masked = "••••"
+    record_audit(
+        db,
+        actor=h.username,
+        action="settings.llm.updated",
+        detail={"provider": provider, "base_url": base_url, "model": model},
+    )
+
     return {
-        "provider": provider,
-        "base_url": base_url,
-        "model": model,
-        "api_key_masked": masked,
-        "configured": bool(api_key_val and provider and base_url and model),
+        "provider": provider or None,
+        "base_url": base_url or None,
+        "model": model or None,
+        "api_key_masked": _mask(api_key),
+        "configured": _llm_configured(provider, base_url, model, api_key),
     }
 
 
@@ -94,36 +120,36 @@ def get_telegram_settings(
     store = _get_store(db)
     chat_id = store.get("telegram.chat_id")
     token = store.get("telegram.token")
-    # Masked: "••••" + last 4, or "••••" if len <= 4
-    if token and len(token) > 4:
-        masked = "••••" + token[-4:]
-    else:
-        masked = "••••"
-    configured = bool(chat_id and token)
     return {
         "chat_id": chat_id or None,
-        "token_masked": masked,
-        "configured": configured,
+        "token_masked": _mask(token),
+        "configured": bool(chat_id and token),
     }
 
 
 @router.put("/telegram", response_model=dict)
 def put_telegram_settings(
-    body: dict = Body(...),
+    body: TelegramConfigIn,
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    token = body.get("token")
-    chat_id = body.get("chat_id")
-
-    if chat_id and not chat_id.isdigit():
-        raise HTTPException(status_code=422, detail="chat_id must be numeric")
-
     store = _get_store(db)
-    store.set("telegram.token", str(token) if token else "")
-    store.set("telegram.chat_id", str(chat_id) if chat_id else "")
 
-    # Audit: record without the secret
+    chat_id_str: str | None = None
+    if body.chat_id is not None:
+        chat_id_str = str(body.chat_id).strip()
+        if chat_id_str:
+            if not re.fullmatch(r"-?\d+", chat_id_str):
+                raise HTTPException(status_code=422, detail="chat_id must be numeric")
+            store.set("telegram.chat_id", chat_id_str)
+
+    # Partial update: never erase a stored token when it is absent or empty.
+    if body.token:
+        store.set("telegram.token", body.token)
+
+    chat_id = store.get("telegram.chat_id")
+    token = store.get("telegram.token")
+
     record_audit(
         db,
         actor=h.username,
@@ -131,15 +157,10 @@ def put_telegram_settings(
         detail={"chat_id": chat_id, "token_present": bool(token)},
     )
 
-    token_val = store.get("telegram.token")
-    if token_val and len(token_val) > 4:
-        masked = "••••" + token_val[-4:]
-    else:
-        masked = "••••"
     return {
         "chat_id": chat_id or None,
-        "token_masked": masked,
-        "configured": bool(chat_id and token_val),
+        "token_masked": _mask(token),
+        "configured": bool(chat_id and token),
     }
 
 
@@ -152,15 +173,19 @@ def test_llm_connection(
     api_key = store.get("llm.api_key") or ""
 
     if not base_url:
-        raise HTTPException(status_code=422, detail="LLM not configured")
+        return {"ok": False, "detail": "LLM not configured"}
 
     headers: dict = {}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    with httpx.Client(timeout=5.0) as client:
-        resp = client.get(f"{base_url}/models", headers=headers)
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            resp = client.get(f"{base_url}/models", headers=headers)
+    except httpx.HTTPError as exc:
+        # Do not leak URLs with credentials or headers in the response.
+        return {"ok": False, "detail": type(exc).__name__}
+
     if resp.status_code == 200:
         return {"ok": True, "detail": "Models retrieved successfully"}
-    else:
-        return {"ok": False, "detail": f"HTTP {resp.status_code}"}
+    return {"ok": False, "detail": f"HTTP {resp.status_code}"}
