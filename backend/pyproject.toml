@@ -30,4 +30,3 @@ rootconftest = "tests/conftest.py"
 
 [tool.ruff]
 select = ["E", "I", "T", "F", "UP", "B"]
-skip = ["TID251", "TID252"]
