@@ -14,7 +14,7 @@ from app.services.settings_status import llm_configured
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_VALID_PROVIDERS = {"ollama", "openai"}
+_VALID_PROVIDERS = {"ollama", "openai", "deepseek"}
 
 
 class LLMConfigIn(BaseModel):
@@ -239,3 +239,68 @@ def test_llm_connection(
     if resp.status_code == 200:
         return {"ok": True, "detail": "Models retrieved successfully"}
     return {"ok": False, "detail": f"HTTP {resp.status_code}"}
+
+
+def _extract_models(payload: object) -> list[str]:
+    """Normalize OpenAI-compatible (`data[].id`) and Ollama (`models[].name`)."""
+    items: list = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("data"), list):
+            items = payload["data"]
+        elif isinstance(payload.get("models"), list):
+            items = payload["models"]
+    model_ids: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            value = item.get("id") or item.get("name") or item.get("model")
+            if isinstance(value, str) and value:
+                model_ids.append(value)
+        elif isinstance(item, str) and item:
+            model_ids.append(item)
+    return sorted(set(model_ids))
+
+
+@router.post("/llm/models", response_model=dict)
+def list_llm_models(
+    body: LLMTestIn | None = Body(default=None),
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List models for the form values (or the stored config if none).
+
+    Never persists anything and never returns the API key.
+    """
+    store = _get_store(db)
+    base_url = _pick(body.base_url if body else None, store.get("llm.base_url"))
+    api_key = _pick(body.api_key if body else None, store.get("llm.api_key"))
+    if body is not None and not api_key:
+        api_key = store.get("llm.api_key") or ""
+
+    if not base_url:
+        return {"ok": False, "models": [], "detail": "LLM not configured"}
+
+    try:
+        _validate_base_url(base_url)
+    except HTTPException:
+        return {"ok": False, "models": [], "detail": "Invalid base_url"}
+
+    headers: dict = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(f"{base_url}/models", headers=headers)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        return {"ok": False, "models": [], "detail": type(exc).__name__}
+
+    if resp.status_code != 200:
+        return {"ok": False, "models": [], "detail": f"HTTP {resp.status_code}"}
+
+    try:
+        payload = resp.json()
+    except ValueError:
+        return {"ok": False, "models": [], "detail": "Invalid JSON"}
+
+    models = _extract_models(payload)
+    return {"ok": True, "models": models, "detail": ""}

@@ -35,7 +35,33 @@ interface TelegramForm {
 
 type CardState = "idle" | "saving" | "saved" | "error";
 
-const PROVIDERS = ["ollama", "openai"] as const;
+interface ProviderPreset {
+  id: string;
+  label: string;
+  base_url: string;
+  model: string;
+}
+
+const PROVIDERS: ProviderPreset[] = [
+  {
+    id: "ollama",
+    label: "Ollama (local)",
+    base_url: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:7b",
+  },
+  {
+    id: "openai",
+    label: "OpenAI o compatible",
+    base_url: "https://api.openai.com/v1",
+    model: "",
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    base_url: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  },
+];
 
 export default function SettingsPage() {
   const [llm, setLlm] = useState<LlmSettings | null>(null);
@@ -56,6 +82,11 @@ export default function SettingsPage() {
   const [tgError, setTgError] = useState("");
   const [testState, setTestState] = useState<CardState | null>(null);
   const [testDetail, setTestDetail] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsState, setModelsState] = useState<"idle" | "loading" | "ok" | "error">(
+    "idle"
+  );
+  const [modelsDetail, setModelsDetail] = useState("");
 
   const loadLlm = useCallback(async () => {
     const llmData = await api<LlmSettings>("/api/settings/llm");
@@ -208,6 +239,69 @@ export default function SettingsPage() {
     }
   };
 
+  const handleProviderChange = (value: string) => {
+    const preset = PROVIDERS.find((provider) => provider.id === value);
+    setLlmForm((prev) => {
+      const next = { ...prev, provider: value };
+      if (preset) {
+        const otherBases = PROVIDERS.filter((p) => p.id !== value).map(
+          (p) => p.base_url
+        );
+        if (!prev.base_url.trim() || otherBases.includes(prev.base_url.trim())) {
+          next.base_url = preset.base_url;
+        }
+        const otherModels = PROVIDERS.filter((p) => p.id !== value)
+          .map((p) => p.model)
+          .filter(Boolean);
+        if (!prev.model.trim() || otherModels.includes(prev.model.trim())) {
+          next.model = preset.model;
+        }
+      }
+      return next;
+    });
+    setModels([]);
+    setModelsState("idle");
+    setModelsDetail("");
+  };
+
+  const handleLoadModels = async () => {
+    setModelsState("loading");
+    setModelsDetail("");
+    try {
+      const result = await api<{
+        ok: boolean;
+        models: string[];
+        detail: string;
+      }>("/api/settings/llm/models", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: llmForm.provider.trim(),
+          base_url: llmForm.base_url.trim(),
+          model: llmForm.model.trim(),
+          api_key: llmForm.api_key.trim(),
+        }),
+      });
+      const list = result.models ?? [];
+      setModels(list);
+      setModelsState(result.ok ? "ok" : "error");
+      setModelsDetail(
+        result.ok
+          ? list.length
+            ? `${list.length} modelos disponibles`
+            : "El proveedor no devolvió modelos"
+          : result.detail || "No se pudieron cargar los modelos"
+      );
+      if (result.ok && list.length > 0 && !llmForm.model.trim()) {
+        setLlmForm((prev) => ({ ...prev, model: list[0] }));
+      }
+    } catch (err) {
+      setModelsState("error");
+      setModelsDetail(
+        err instanceof Error ? err.message : "Error al cargar modelos"
+      );
+    }
+  };
+
   const handleLlmTest = async () => {
     setTestState("saving");
     setTestDetail("");
@@ -312,21 +406,26 @@ export default function SettingsPage() {
               name="provider"
               value={llmForm.provider}
               onChange={(event) =>
-                setLlmForm((prev) => ({
-                  ...prev,
-                  provider: event.currentTarget.value,
-                }))
+                handleProviderChange(event.currentTarget.value)
               }
               className="w-full rounded-lg border border-tradeo-border bg-tradeo-bg text-tradeo-text text-sm px-3 py-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent transition-colors"
             >
               <option value="">— sin definir —</option>
               {PROVIDERS.map((provider) => (
-                <option key={provider} value={provider}>
-                  {provider}
+                <option key={provider.id} value={provider.id}>
+                  {provider.label}
                 </option>
               ))}
             </select>
           </div>
+          {llmForm.provider === "deepseek" && (
+            <p className="text-xs text-tradeo-muted">
+              DeepSeek: pega tu API key (se guarda cifrada). URL base
+              <code className="mx-1">https://api.deepseek.com/v1</code>. Modelos:
+              <code className="mx-1">deepseek-chat</code> (rápido) y
+              <code className="mx-1">deepseek-reasoner</code> (razonamiento).
+            </p>
+          )}
           <Field
             id="llm-base-url"
             name="base_url"
@@ -337,16 +436,42 @@ export default function SettingsPage() {
             }
             placeholder="https://api.example.com/v1"
           />
-          <Field
-            id="llm-model"
-            name="model"
-            label="Modelo"
-            value={llmForm.model}
-            onChange={(value) =>
-              setLlmForm((prev) => ({ ...prev, model: value }))
-            }
-            placeholder="ej. gpt-4o"
-          />
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <Field
+                id="llm-model"
+                name="model"
+                label="Modelo"
+                value={llmForm.model}
+                onChange={(value) =>
+                  setLlmForm((prev) => ({ ...prev, model: value }))
+                }
+                placeholder="ej. deepseek-chat"
+                list="llm-model-options"
+                helper={
+                  modelsState === "ok"
+                    ? modelsDetail
+                    : modelsState === "error"
+                      ? modelsDetail
+                      : "Puedes escribirlo o cargar la lista del proveedor."
+                }
+              />
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleLoadModels}
+              disabled={modelsState === "loading"}
+              className="mb-6"
+            >
+              {modelsState === "loading" ? "Cargando..." : "Cargar modelos"}
+            </Button>
+          </div>
+          <datalist id="llm-model-options">
+            {models.map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <Field

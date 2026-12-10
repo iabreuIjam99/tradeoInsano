@@ -12,6 +12,7 @@ export interface FieldProps {
   secret?: boolean;
   helper?: string;
   error?: string;
+  list?: string;
 }
 
 export function Field({
@@ -26,6 +27,7 @@ export function Field({
   secret = false,
   helper,
   error,
+  list,
 }: FieldProps) {
   const showSecret = secret && value.length > 0;
 
@@ -42,6 +44,7 @@ export function Field({
         onChange={(event) => onChange(event.currentTarget.value)}
         disabled={disabled}
         placeholder={showSecret ? "••••" : placeholder}
+        list={list}
         className="w-full rounded-lg border border-tradeo-border bg-tradeo-bg text-tradeo-text placeholder-tradeo-muted/70 text-sm px-3 py-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
       />
       {error ? (

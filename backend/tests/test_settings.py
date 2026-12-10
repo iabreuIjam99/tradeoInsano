@@ -29,7 +29,9 @@ def _configure_llm(client, auth: dict, api_key: str = "sk-test-key") -> None:
     )
 
 
-def _install_fake_client(monkeypatch, *, status_code: int = 200, exc=None) -> dict:
+def _install_fake_client(
+    monkeypatch, *, status_code: int = 200, exc=None, json_data=None
+) -> dict:
     captured: dict = {}
 
     class FakeClient:
@@ -47,7 +49,9 @@ def _install_fake_client(monkeypatch, *, status_code: int = 200, exc=None) -> di
             captured["headers"] = headers
             if exc is not None:
                 raise exc
-            return SimpleNamespace(status_code=status_code)
+            return SimpleNamespace(
+                status_code=status_code, json=lambda: json_data
+            )
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
     return captured
@@ -422,3 +426,102 @@ def test_clear_flags_delete_secrets(client):
     assert body["chat_id"] is None
     assert body["token_masked"] == "••••"
     assert body["configured"] is False
+
+
+def test_deepseek_provider_accepted(client):
+    auth = _auth(client)
+
+    resp = client.put(
+        "/api/settings/llm",
+        headers=auth,
+        json={
+            "provider": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "api_key": "sk-deepseek-test",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["provider"] == "deepseek"
+    assert resp.json()["configured"] is True
+
+
+def test_models_endpoint_openai_compatible(client, monkeypatch):
+    auth = _auth(client)
+    captured = _install_fake_client(
+        monkeypatch,
+        json_data={
+            "object": "list",
+            "data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}],
+        },
+    )
+
+    resp = client.post(
+        "/api/settings/llm/models",
+        headers=auth,
+        json={
+            "provider": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "sk-deepseek-test",
+        },
+    )
+
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["ok"] is True
+    assert body["models"] == ["deepseek-chat", "deepseek-reasoner"]
+    assert captured["url"] == "https://api.deepseek.com/v1/models"
+    assert captured["headers"]["Authorization"] == "Bearer sk-deepseek-test"
+    assert captured["timeout"] == 10.0
+
+
+def test_models_endpoint_ollama(client, monkeypatch):
+    auth = _auth(client)
+    _install_fake_client(
+        monkeypatch,
+        json_data={"models": [{"name": "qwen2.5:7b"}, {"name": "llama3.1:8b"}]},
+    )
+
+    resp = client.post(
+        "/api/settings/llm/models",
+        headers=auth,
+        json={"base_url": "http://127.0.0.1:11434/v1"},
+    )
+
+    assert resp.json()["models"] == ["llama3.1:8b", "qwen2.5:7b"]
+
+
+def test_models_endpoint_invalid_url_is_soft(client):
+    auth = _auth(client)
+
+    resp = client.post(
+        "/api/settings/llm/models",
+        headers=auth,
+        json={"base_url": "ftp://bad"},
+    )
+
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["ok"] is False
+    assert body["models"] == []
+
+
+def test_models_endpoint_unreachable_is_soft(client, monkeypatch):
+    auth = _auth(client)
+    _install_fake_client(monkeypatch, exc=httpx.ConnectError("boom"))
+
+    resp = client.post(
+        "/api/settings/llm/models",
+        headers=auth,
+        json={"base_url": "http://127.0.0.1:59999/v1"},
+    )
+
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["ok"] is False
+    assert body["models"] == []
+
+
+def test_models_endpoint_requires_auth(client):
+    assert client.post("/api/settings/llm/models", json={}).status_code == 401
