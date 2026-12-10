@@ -53,19 +53,20 @@ export default function SettingsPage() {
   const [testState, setTestState] = useState<CardState | null>(null);
   const [testDetail, setTestDetail] = useState("");
 
-  const load = useCallback(async () => {
-    const [llmData, tgData] = await Promise.all([
-      api<LlmSettings>("/api/settings/llm"),
-      api<TelegramSettings>("/api/settings/telegram"),
-    ]);
+  const loadLlm = useCallback(async () => {
+    const llmData = await api<LlmSettings>("/api/settings/llm");
     setLlm(llmData);
-    setTelegram(tgData);
     setLlmForm({
       provider: llmData.provider,
       base_url: llmData.base_url,
       model: llmData.model,
       api_key: "",
     });
+  }, []);
+
+  const loadTelegram = useCallback(async () => {
+    const tgData = await api<TelegramSettings>("/api/settings/telegram");
+    setTelegram(tgData);
     setTgForm({
       token: "",
       chat_id: tgData.chat_id,
@@ -77,7 +78,7 @@ export default function SettingsPage() {
 
     const run = async () => {
       try {
-        await load();
+        await Promise.all([loadLlm(), loadTelegram()]);
       } catch (err) {
         if (!ignore) {
           setLlmState("error");
@@ -90,7 +91,7 @@ export default function SettingsPage() {
     return () => {
       ignore = true;
     };
-  }, [load]);
+  }, [loadLlm, loadTelegram]);
 
   const maskedPlaceholder = (masked: string): string => {
     const digits = masked.replace(/[^0-9]/g, "");
@@ -126,9 +127,9 @@ export default function SettingsPage() {
         body: JSON.stringify(body),
       });
       setLlmState("saved");
-      // Refrescar en su propio try/catch: no marcar error un guardado exitoso.
+      // Refrescar solo LLM en su propio try/catch: no marcar error un guardado exitoso.
       try {
-        await load();
+        await loadLlm();
       } catch {
         // El guardado sí ocurrió; solo falló la recarga de estado.
       }
@@ -150,8 +151,9 @@ export default function SettingsPage() {
         body: JSON.stringify(body),
       });
       setTgState("saved");
+      // Refrescar solo Telegram en su propio try/catch: no marcar error un guardado exitoso.
       try {
-        await load();
+        await loadTelegram();
       } catch {
         // El guardado sí ocurrió; solo falló la recarga de estado.
       }

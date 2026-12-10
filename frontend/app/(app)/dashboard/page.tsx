@@ -26,17 +26,27 @@ type SettledResult<T> =
   | { status: "fulfilled"; value: T }
   | { status: "rejected"; reason: unknown };
 
+function errorMessage(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === "string") return reason;
+  return "Error desconocido";
+}
+
 export default function DashboardPage() {
   const [user, setUser] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [llm, setLlm] = useState<SettingsFlag | null>(null);
   const [telegram, setTelegram] = useState<SettingsFlag | null>(null);
+  const [endpointErrors, setEndpointErrors] = useState<Record<string, string>>(
+    {},
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
     setError("");
     setLoading(true);
+    setEndpointErrors({});
     try {
       const results = await Promise.allSettled([
         api<Me>("/api/auth/me"),
@@ -49,23 +59,30 @@ export default function DashboardPage() {
         SettledResult<unknown>
       >;
 
-      const meResult = settled[0];
-      const healthResult = settled[1];
-      const llmResult = settled[2];
-      const tgResult = settled[3];
+      const nextErrors: Record<string, string> = {};
 
-      if (meResult.status === "fulfilled") {
-        setUser((meResult.value as Me).username);
+      if (settled[0].status === "fulfilled") {
+        setUser((settled[0].value as Me).username);
+      } else {
+        nextErrors.me = errorMessage(settled[0].reason);
       }
-      if (healthResult.status === "fulfilled") {
-        setHealth(healthResult.value as Health);
+      if (settled[1].status === "fulfilled") {
+        setHealth(settled[1].value as Health);
+      } else {
+        nextErrors.health = errorMessage(settled[1].reason);
       }
-      if (llmResult.status === "fulfilled") {
-        setLlm(llmResult.value as SettingsFlag);
+      if (settled[2].status === "fulfilled") {
+        setLlm(settled[2].value as SettingsFlag);
+      } else {
+        nextErrors.llm = errorMessage(settled[2].reason);
       }
-      if (tgResult.status === "fulfilled") {
-        setTelegram(tgResult.value as SettingsFlag);
+      if (settled[3].status === "fulfilled") {
+        setTelegram(settled[3].value as SettingsFlag);
+      } else {
+        nextErrors.telegram = errorMessage(settled[3].reason);
       }
+
+      setEndpointErrors(nextErrors);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al actualizar");
     } finally {
@@ -79,6 +96,7 @@ export default function DashboardPage() {
     const run = async () => {
       setError("");
       setLoading(true);
+      setEndpointErrors({});
       try {
         const results = await Promise.allSettled([
           api<Me>("/api/auth/me"),
@@ -92,18 +110,30 @@ export default function DashboardPage() {
         >;
 
         if (!ignore) {
+          const nextErrors: Record<string, string> = {};
+
           if (settled[0].status === "fulfilled") {
             setUser((settled[0].value as Me).username);
+          } else {
+            nextErrors.me = errorMessage(settled[0].reason);
           }
           if (settled[1].status === "fulfilled") {
             setHealth(settled[1].value as Health);
+          } else {
+            nextErrors.health = errorMessage(settled[1].reason);
           }
           if (settled[2].status === "fulfilled") {
             setLlm(settled[2].value as SettingsFlag);
+          } else {
+            nextErrors.llm = errorMessage(settled[2].reason);
           }
           if (settled[3].status === "fulfilled") {
             setTelegram(settled[3].value as SettingsFlag);
+          } else {
+            nextErrors.telegram = errorMessage(settled[3].reason);
           }
+
+          setEndpointErrors(nextErrors);
         }
       } catch (err) {
         if (!ignore) {
@@ -132,6 +162,8 @@ export default function DashboardPage() {
     return telegram?.configured ? "Configurado" : "No configurado";
   };
 
+  const failedEndpoints = Object.keys(endpointErrors);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -159,6 +191,26 @@ export default function DashboardPage() {
           role="alert"
         >
           {error}
+        </div>
+      )}
+
+      {failedEndpoints.length > 0 && (
+        <div
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400"
+          role="alert"
+        >
+          No se pudo cargar:{ " "}
+          {failedEndpoints
+            .map((key) => {
+              const labels: Record<string, string> = {
+                me: "sesión",
+                health: "API",
+                llm: "LLM",
+                telegram: "Telegram",
+              };
+              return `${labels[key] ?? key} (${endpointErrors[key]})`;
+            })
+            .join(", ")}
         </div>
       )}
 

@@ -83,6 +83,7 @@ export async function api<T>(
   }
 
   if (response.status === 401) {
+    const detail = await readDetail(response);
     clearToken();
     const alreadyLogin =
       typeof window !== "undefined" && window.location.pathname === "/login";
@@ -90,7 +91,7 @@ export async function api<T>(
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/login";
     }
-    throw new ApiError(401, "No autorizado");
+    throw new ApiError(401, detail || "No autorizado");
   }
 
   if (!response.ok) {
