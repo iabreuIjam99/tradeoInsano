@@ -26,6 +26,8 @@ def client():
 
 @pytest.fixture()
 def db_session():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
     session = SessionLocal()
     try:
         yield session
