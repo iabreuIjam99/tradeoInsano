@@ -1,0 +1,865 @@
+{
+  "sources": [
+    {
+      "name": "ml4t",
+      "source": "vendor/ml4t-skills",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "monty",
+      "source": "vendor/monty-skills/skills",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    }
+  ],
+  "skills": [
+    {
+      "name": "ml4t-agent-governance",
+      "description": "Security and governance controls for autonomous financial agents. Use when agents can call tools, read untrusted content, or affect research or trading decisions.",
+      "when_to_use": "Use when adding prompt-injection defenses, warden proxies, audit trails, approval gates, or production controls to agent workflows",
+      "dependencies": [
+        "agent-tool-contracts",
+        "agent-state-memory"
+      ],
+      "category": "advanced-ai",
+      "path": "ml4t/ml4t-agent-governance/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-agent-state-memory",
+      "description": "Durable agent state, memory, and replay for autonomous research workflows. Use when an agent must resume, audit, or compare multi-step runs.",
+      "when_to_use": "Use when designing checkpointable agent state, evidence memory, replay traces, or run comparison artifacts",
+      "dependencies": [
+        "agent-tool-contracts"
+      ],
+      "category": "advanced-ai",
+      "path": "ml4t/ml4t-agent-state-memory/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-agent-tool-contracts",
+      "description": "Typed tool contracts for autonomous research agents. Use when exposing files, search, databases, or execution tools to an LLM agent.",
+      "when_to_use": "Use when building agent tool schemas, validating tool inputs, attaching provenance, or restricting tool execution",
+      "dependencies": [],
+      "category": "advanced-ai",
+      "path": "ml4t/ml4t-agent-tool-contracts/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-multi-agent-forecasting",
+      "description": "Multi-agent probability forecasting with diversity, aggregation, and debate controls. Use when combining several agent forecasts or evaluating forecast ensembles.",
+      "when_to_use": "Use when building multi-agent research, Neyman aggregation, adversarial debate, or resolved-question forecast evaluation",
+      "dependencies": [
+        "agent-state-memory"
+      ],
+      "category": "advanced-ai",
+      "path": "ml4t/ml4t-multi-agent-forecasting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-research-operator",
+      "description": "Thin autonomous research operator pattern for ML4T experiments. Use when an agent should inspect artifacts, read skills, run scripts, and produce an auditable recommendation.",
+      "when_to_use": "Use when building or supervising an autonomous coding/research loop over case-study files, registries, and ML4T skills",
+      "dependencies": [
+        "agent-tool-contracts",
+        "agent-state-memory",
+        "registry-system"
+      ],
+      "category": "advanced-ai",
+      "path": "ml4t/ml4t-research-operator/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-cost-model",
+      "description": "Commission, slippage, and market-impact cost models for realistic strategy simulation. Use when backtesting to ensure P&L accounts for transaction costs.",
+      "when_to_use": "Use when wiring realistic execution costs into a simulation after a strategy has already cleared basic cost-feasibility screening",
+      "dependencies": [
+        "transaction-costs"
+      ],
+      "category": "backtest",
+      "path": "ml4t/ml4t-cost-model/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-rl-execution",
+      "description": "Reinforcement learning for trade execution and hedging. Use when optimizing execution algorithms or dynamic hedging policies.",
+      "when_to_use": "Use when building adaptive execution strategies that minimize market impact beyond static TWAP/VWAP schedules",
+      "dependencies": [
+        "run-backtest",
+        "cost-model"
+      ],
+      "category": "backtest",
+      "path": "ml4t/ml4t-rl-execution/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-run-backtest",
+      "description": "Event-driven backtesting with realistic order execution, position tracking, and performance measurement. Use when simulating a trading strategy on historical data.",
+      "when_to_use": "Use when simulating a strategy bar-by-bar with fills, positions, and costs",
+      "dependencies": [
+        "cost-model"
+      ],
+      "category": "backtest",
+      "path": "ml4t/ml4t-run-backtest/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-sensitivity-analysis",
+      "description": "Test strategy robustness to parameter variation and detect overfitting cliffs. Use when validating that performance is stable across parameter perturbations.",
+      "when_to_use": "Use when validating that performance is not fragile to exact parameter choices",
+      "dependencies": [
+        "run-backtest"
+      ],
+      "category": "backtest",
+      "path": "ml4t/ml4t-sensitivity-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-tearsheet",
+      "description": "Generate comprehensive performance reports from backtest returns. Use when summarizing backtest results for review or comparison.",
+      "when_to_use": "Use when evaluating strategy quality beyond a single Sharpe number",
+      "dependencies": [
+        "run-backtest"
+      ],
+      "category": "backtest",
+      "path": "ml4t/ml4t-tearsheet/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-backtest-overfitting",
+      "description": "Detect and prevent overfitting to historical data via multiple testing corrections and pre-registration. Use when evaluating strategy variants to ensure performance is not a data-mining artifact.",
+      "when_to_use": "Use when evaluating strategy backtests, tuning hyperparameters, or comparing multiple strategies",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "concepts",
+      "path": "ml4t/ml4t-backtest-overfitting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-causal-identification",
+      "description": "Validate causal claims using DAG adjustment sets, bad-control detection, and refutation tests. Use when distinguishing genuine factor effects from confounded associations.",
+      "when_to_use": "Use when a predictive signal looks promising and you need to assess whether it reflects a causal mechanism or spurious correlation",
+      "dependencies": [
+        "lookahead-bias",
+        "point-in-time"
+      ],
+      "category": "concepts",
+      "path": "ml4t/ml4t-causal-identification/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-data-leakage",
+      "description": "Prevent train-test contamination, target leakage, and temporal leakage. Use when splitting data, fitting preprocessors, or engineering features for time-series ML.",
+      "when_to_use": "Use when building features, fitting transformers, or splitting data for cross-validation",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "concepts",
+      "path": "ml4t/ml4t-data-leakage/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-information-coefficient",
+      "description": "Measure predictive signal quality with IC, Rank IC, and IC_IR. Use when evaluating whether a feature has predictive power for returns.",
+      "when_to_use": "Use when evaluating alpha signals, comparing features, or connecting signal strength to portfolio performance via the Fundamental Law",
+      "dependencies": [],
+      "category": "concepts",
+      "path": "ml4t/ml4t-information-coefficient/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-lookahead-bias",
+      "description": "Detect future information leaking into features, labels, or evaluation. Use when any pipeline step might expose data not yet available at prediction time.",
+      "when_to_use": "Use when computing features, creating labels, preprocessing data, or setting up cross-validation for time-series models",
+      "dependencies": [],
+      "category": "concepts",
+      "path": "ml4t/ml4t-lookahead-bias/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-non-stationarity",
+      "description": "Handle changing statistical properties in financial time series. Use when features or model performance degrade over time.",
+      "when_to_use": "Use when normalizing features, selecting lookback windows, or diagnosing model decay",
+      "dependencies": [
+        "regime-awareness"
+      ],
+      "category": "concepts",
+      "path": "ml4t/ml4t-non-stationarity/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-point-in-time",
+      "description": "Ensure data reflects what was known at each decision point, not revised or restated values. Use when joining fundamental, macro, or alternative data to price series.",
+      "when_to_use": "Use when joining fundamental, macro, or alternative data to price series for signal construction",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "concepts",
+      "path": "ml4t/ml4t-point-in-time/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-regime-awareness",
+      "description": "Market regimes as conditioning features for risk scaling, not timing signals. Use when incorporating regime detection into strategy logic.",
+      "when_to_use": "Use when building features, sizing positions, or evaluating strategy robustness across market conditions",
+      "dependencies": [],
+      "category": "concepts",
+      "path": "ml4t/ml4t-regime-awareness/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-survivorship-bias",
+      "description": "Account for delisted and removed securities in historical analysis. Use when constructing universes or computing cross-sectional features to avoid survivor-only inflation.",
+      "when_to_use": "Use when constructing trading universes or evaluating strategies on equity, crypto, or ETF panels",
+      "dependencies": [],
+      "category": "concepts",
+      "path": "ml4t/ml4t-survivorship-bias/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-transaction-costs",
+      "description": "Estimate whether a strategy can survive spread, slippage, and market impact before full simulation. Use when screening strategy feasibility early.",
+      "when_to_use": "Use when screening a signal, setting a safety margin, or reasoning about capacity",
+      "dependencies": [],
+      "category": "concepts",
+      "path": "ml4t/ml4t-transaction-costs/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-build-bars",
+      "description": "Aggregate tick data into time, volume, and dollar bars. Use when resampling raw tick data into regular or information-driven bars.",
+      "when_to_use": "Use when working with trade-level data and need OHLCV bars with uniform information content",
+      "dependencies": [
+        "fetch-data"
+      ],
+      "category": "data",
+      "path": "ml4t/ml4t-build-bars/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-calendar-ops",
+      "description": "Trading calendar awareness for correct date alignment and rolling windows. Use when aligning data across markets or computing holiday-aware windows.",
+      "when_to_use": "Use when computing rolling statistics, aligning multi-market data, or handling holidays",
+      "dependencies": [],
+      "category": "data",
+      "path": "ml4t/ml4t-calendar-ops/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-continuous-futures",
+      "description": "Build roll-adjusted continuous futures series without artificial price jumps. Use when backtesting futures strategies that span contract rollovers.",
+      "when_to_use": "Use when constructing futures time series for backtesting or feature engineering",
+      "dependencies": [
+        "fetch-data"
+      ],
+      "category": "data",
+      "path": "ml4t/ml4t-continuous-futures/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-data-export",
+      "description": "Export financial data in efficient columnar formats with schema enforcement. Use when persisting datasets for reproducible research or cross-pipeline sharing.",
+      "when_to_use": "Use when persisting datasets for analytics, sharing data across pipeline stages, or optimizing read performance",
+      "dependencies": [
+        "fetch-data"
+      ],
+      "category": "data",
+      "path": "ml4t/ml4t-data-export/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-define-universe",
+      "description": "Define point-in-time tradeable universes with liquidity filters. Use when constructing the investable asset set that avoids survivorship and liquidity bias.",
+      "when_to_use": "Use when specifying which assets a strategy can trade at each historical date",
+      "dependencies": [],
+      "category": "data",
+      "path": "ml4t/ml4t-define-universe/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-fetch-data",
+      "description": "Reliable data acquisition with provider abstraction and schema validation. Use when ingesting market data from APIs, databases, or files.",
+      "when_to_use": "Use when downloading or loading financial data from any provider",
+      "dependencies": [],
+      "category": "data",
+      "path": "ml4t/ml4t-fetch-data/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-validate-data",
+      "description": "Systematic data quality validation before modeling. Use when checking for gaps, outliers, stale prices, or schema violations in datasets.",
+      "when_to_use": "Use when ingesting new data or before any model training run",
+      "dependencies": [
+        "fetch-data"
+      ],
+      "category": "data",
+      "path": "ml4t/ml4t-validate-data/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-compute-features",
+      "description": "Systematic feature computation across multiple assets with group-aware operations. Use when computing technical or fundamental features for a panel of securities.",
+      "when_to_use": "Use when engineering features for a cross-sectional panel of symbols",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-compute-features/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-feature-families",
+      "description": "Five families of financial features - momentum, mean-reversion, volatility, carry, and value. Use when designing a feature set to ensure coverage across complementary market dynamics.",
+      "when_to_use": "Use when designing a diversified feature set for alpha models",
+      "dependencies": [],
+      "category": "features",
+      "path": "ml4t/ml4t-feature-families/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-feature-selection",
+      "description": "Select informative features using IC ranking, mutual information, or RFE - always within CV folds. Use when reducing feature dimensionality before training.",
+      "when_to_use": "Use when a feature set exceeds 20 features or contains suspected noise",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-feature-selection/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-feature-store",
+      "description": "Organize computed features in versioned storage with schema enforcement and point-in-time retrieval. Use when persisting features for reproducible ML experiments or sharing across pipelines.",
+      "when_to_use": "Use when features are shared across models or need reproducible reconstruction",
+      "dependencies": [],
+      "category": "features",
+      "path": "ml4t/ml4t-feature-store/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-feature-validation",
+      "description": "Validate features before training - IC significance, stability, redundancy, and contamination checks. Use when auditing feature quality before model fitting.",
+      "when_to_use": "Use when adding new features to a model or auditing an existing feature set",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-feature-validation/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-horizon-design",
+      "description": "Choose prediction horizon by analyzing IC decay, turnover cost, and feature-horizon alignment. Use when determining the optimal lookahead window for labels.",
+      "when_to_use": "Use when designing labels or deciding rebalancing frequency for a trading strategy",
+      "dependencies": [
+        "triple-barrier"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-horizon-design/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-latent-factors",
+      "description": "Extract latent factors from return panels using PCA, IPCA, or autoencoders with proper noise diagnostics. Use when reducing dimensionality or discovering risk structure.",
+      "when_to_use": "Use when building factor models from high-dimensional return or characteristic panels",
+      "dependencies": [
+        "lookahead-bias",
+        "walk-forward-cv"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-latent-factors/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-meta-labels",
+      "description": "Secondary model predicts whether a primary signal will be profitable. Use when sizing positions or filtering low-conviction trades from a base alpha model.",
+      "when_to_use": "Use when a signal has decent recall but too many false positives",
+      "dependencies": [
+        "triple-barrier"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-meta-labels/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-regime-features",
+      "description": "Features capturing market regime - volatility state, trend strength, and liquidity conditions. Use when building regime-aware models or conditioning on changing market environments.",
+      "when_to_use": "Use when model performance varies across market environments",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-regime-features/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-triple-barrier",
+      "description": "Label trades using profit-target, stop-loss, and time barriers with volatility-adaptive thresholds. Use when creating supervised labels for financial time series.",
+      "when_to_use": "Use when building labels for supervised learning on trade outcomes",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "features",
+      "path": "ml4t/ml4t-triple-barrier/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-canonical-schema",
+      "description": "Standardized data schema across all financial datasets. Use when defining or enforcing column names, types, and index conventions.",
+      "when_to_use": "Use when loading, transforming, or storing market data to ensure consistent column names and types",
+      "dependencies": [
+        "fetch-data",
+        "validate-data"
+      ],
+      "category": "infrastructure",
+      "path": "ml4t/ml4t-canonical-schema/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-case-study-pipeline",
+      "description": "Filesystem and artifact-contract pattern for reproducible case studies. Use when organizing a research project for reproducibility and collaboration.",
+      "when_to_use": "Use when refactoring notebooks into deterministic stages with stable inputs, outputs, and rerun boundaries",
+      "dependencies": [
+        "fetch-data",
+        "triple-barrier",
+        "compute-features",
+        "run-backtest",
+        "registry-system"
+      ],
+      "category": "infrastructure",
+      "path": "ml4t/ml4t-case-study-pipeline/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-polars-patterns",
+      "description": "Polars-first data processing patterns for financial data. Use when writing efficient grouped, windowed, or lazy-evaluated data transformations.",
+      "when_to_use": "Use when working with market data, computing per-symbol features, or processing datasets too large for pandas",
+      "dependencies": [],
+      "category": "infrastructure",
+      "path": "ml4t/ml4t-polars-patterns/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-registry-system",
+      "description": "Content-addressed experiment tracking for ML trading models. Use when versioning models, features, or experiment artifacts for reproducibility.",
+      "when_to_use": "Use when running model experiments and need reproducibility, comparison, and audit trail across training runs",
+      "dependencies": [],
+      "category": "infrastructure",
+      "path": "ml4t/ml4t-registry-system/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-exposure-analysis",
+      "description": "Decompose portfolio into factor, sector, and concentration exposures. Use when checking for unintended bets or risk concentrations.",
+      "when_to_use": "Use when reviewing portfolio construction or diagnosing unexpected drawdowns",
+      "dependencies": [],
+      "category": "portfolio",
+      "path": "ml4t/ml4t-exposure-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-kill-switch",
+      "description": "Automated risk limits that halt trading when thresholds are breached. Use when deploying live strategies that need drawdown or loss-limit protection.",
+      "when_to_use": "Use when building live trading systems or production risk management",
+      "dependencies": [
+        "risk-metrics"
+      ],
+      "category": "portfolio",
+      "path": "ml4t/ml4t-kill-switch/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-position-sizing",
+      "description": "Convert signals to position sizes using volatility targeting and risk budgets. Use when scaling trade size relative to conviction and portfolio risk.",
+      "when_to_use": "Use when sizing positions from model predictions or alpha signals",
+      "dependencies": [
+        "transaction-costs"
+      ],
+      "category": "portfolio",
+      "path": "ml4t/ml4t-position-sizing/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-risk-metrics",
+      "description": "Compute portfolio risk measures including drawdown, VaR, CVaR, and tail metrics. Use when assessing portfolio risk beyond simple return statistics.",
+      "when_to_use": "Use when evaluating strategy performance or setting risk limits",
+      "dependencies": [],
+      "category": "portfolio",
+      "path": "ml4t/ml4t-risk-metrics/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-stress-test",
+      "description": "Test portfolios against historical crises and hypothetical shocks. Use when quantifying tail risk before deployment or during risk reviews.",
+      "when_to_use": "Use when assessing whether a strategy survives extreme markets",
+      "dependencies": [
+        "risk-metrics"
+      ],
+      "category": "portfolio",
+      "path": "ml4t/ml4t-stress-test/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-live-trading",
+      "description": "Transition from backtest to live trading with zero code changes. Use when deploying a validated strategy to paper or live trading via broker APIs.",
+      "when_to_use": "Use when deploying a validated strategy to paper or live markets",
+      "dependencies": [
+        "run-backtest",
+        "kill-switch"
+      ],
+      "category": "production",
+      "path": "ml4t/ml4t-live-trading/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-monitoring-alerting",
+      "description": "Real-time monitoring and alerting for live trading systems. Use when building observability for data pipelines, model drift, or execution quality.",
+      "when_to_use": "Use when running strategies in production and need automated health checks, performance tracking, and incident detection",
+      "dependencies": [
+        "kill-switch",
+        "drift-detection",
+        "risk-metrics"
+      ],
+      "category": "production",
+      "path": "ml4t/ml4t-monitoring-alerting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-cpcv",
+      "description": "Combinatorial Purged CV generates a distribution of backtest paths instead of a single estimate. Use when quantifying strategy robustness and overfitting probability.",
+      "when_to_use": "Use when evaluating strategy robustness or detecting overfitting in time-series models",
+      "dependencies": [
+        "purging-embargo"
+      ],
+      "category": "validation",
+      "path": "ml4t/ml4t-cpcv/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-deflated-sharpe",
+      "description": "Adjust the Sharpe ratio for multiple testing bias when selecting from many trials. Use when reporting strategy performance after parameter or model search.",
+      "when_to_use": "Use when reporting strategy performance after evaluating multiple configurations or signals",
+      "dependencies": [
+        "cpcv"
+      ],
+      "category": "validation",
+      "path": "ml4t/ml4t-deflated-sharpe/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-drift-detection",
+      "description": "Detect when model inputs or predictions shift from the training distribution using PSI and statistical tests. Use when monitoring deployed models or diagnosing performance degradation.",
+      "when_to_use": "Use when monitoring deployed models or diagnosing out-of-sample performance decay",
+      "dependencies": [],
+      "category": "validation",
+      "path": "ml4t/ml4t-drift-detection/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-evaluate-factor",
+      "description": "Evaluate alpha factor quality with IC analysis, quantile spreads, turnover, and decay. Use when deciding whether a signal has enough predictive power to trade.",
+      "when_to_use": "Use when assessing whether a predictive signal is worth trading",
+      "dependencies": [],
+      "category": "validation",
+      "path": "ml4t/ml4t-evaluate-factor/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-purging-embargo",
+      "description": "Remove training samples whose labels overlap the test period and add an embargo buffer. Use when performing time-series CV to prevent leakage between folds.",
+      "when_to_use": "Use when constructing any time-series cross-validation split with forward-looking labels",
+      "dependencies": [
+        "lookahead-bias"
+      ],
+      "category": "validation",
+      "path": "ml4t/ml4t-purging-embargo/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-shap-analysis",
+      "description": "Explain model predictions with SHAP values instead of biased built-in feature importance. Use when interpreting which features drive model decisions.",
+      "when_to_use": "Use when interpreting gradient boosting or black-box model behavior for trading decisions",
+      "dependencies": [],
+      "category": "validation",
+      "path": "ml4t/ml4t-shap-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-stationarity-tests",
+      "description": "Test whether time-series features are stationary using ADF and KPSS tests. Use when selecting or transforming features to verify stationarity assumptions for predictive models.",
+      "when_to_use": "Use when preparing features for ML models or diagnosing spurious regression",
+      "dependencies": [],
+      "category": "validation",
+      "path": "ml4t/ml4t-stationarity-tests/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-walk-forward-cv",
+      "description": "Rolling or expanding window CV that preserves temporal order. Use when evaluating ML models on time-series data where standard k-fold causes temporal leakage.",
+      "when_to_use": "Use when evaluating model stability across market regimes or comparing expanding vs rolling training",
+      "dependencies": [
+        "purging-embargo"
+      ],
+      "category": "validation",
+      "path": "ml4t/ml4t-walk-forward-cv/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-case-study-development",
+      "description": "Stage-gated research workflow from hypothesis through data prep, feature engineering, modeling, and backtest. Use when developing a trading strategy end-to-end with disciplined gate checks.",
+      "when_to_use": "Use when deciding what a case study should test next, which gate failed, or whether the study is ready to advance",
+      "dependencies": [
+        "case-study-pipeline",
+        "triple-barrier",
+        "compute-features",
+        "cpcv",
+        "run-backtest",
+        "evaluate-factor"
+      ],
+      "category": "workflows",
+      "path": "ml4t/ml4t-case-study-development/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-factor-research",
+      "description": "Systematic factor research from hypothesis through IC analysis, decay profiling, and capacity assessment. Use when developing a new alpha factor end-to-end.",
+      "when_to_use": "Use when evaluating a new alpha factor or auditing an existing factor for deployment readiness",
+      "dependencies": [
+        "information-coefficient",
+        "feature-families",
+        "feature-validation",
+        "horizon-design",
+        "evaluate-factor"
+      ],
+      "category": "workflows",
+      "path": "ml4t/ml4t-factor-research/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-model-validation",
+      "description": "Multi-gate model validation from cross-validation through stress testing to deployment sign-off. Use when qualifying a model for production use.",
+      "when_to_use": "Use when a model is being considered for backtesting or live deployment",
+      "dependencies": [
+        "cpcv",
+        "purging-embargo",
+        "deflated-sharpe",
+        "shap-analysis",
+        "backtest-overfitting"
+      ],
+      "category": "workflows",
+      "path": "ml4t/ml4t-model-validation/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-production-readiness",
+      "description": "Pre-deployment checklist covering data pipelines, risk limits, monitoring, and governance. Use when preparing to go live with a new strategy or model.",
+      "when_to_use": "Use when a validated strategy is being prepared for live capital",
+      "dependencies": [
+        "kill-switch",
+        "monitoring-alerting",
+        "drift-detection",
+        "cost-model",
+        "risk-metrics"
+      ],
+      "category": "workflows",
+      "path": "ml4t/ml4t-production-readiness/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "ml4t-strategy-workflow",
+      "description": "End-to-end strategy development lifecycle from hypothesis to live trading. Use when starting a new strategy project or onboarding to the ML4T workflow.",
+      "when_to_use": "Use when starting a new strategy or auditing an existing development process for missing stages",
+      "dependencies": [
+        "fetch-data",
+        "compute-features",
+        "run-backtest",
+        "transaction-costs",
+        "model-validation",
+        "monitoring-alerting",
+        "production-readiness"
+      ],
+      "category": "workflows",
+      "path": "ml4t/ml4t-strategy-workflow/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "backtest-expert",
+      "description": "Expert guidance for systematic backtesting of trading strategies. Use when developing, testing, stress-testing, or validating quantitative trading strategies. Covers \"beating ideas to death\" methodology, parameter robustness testing, slippage modeling, bias prevention, and interpreting backtest results. Applicable when user asks about backtesting, strategy validation, robustness testing, avoiding overfitting, or systematic trading development.",
+      "when_to_use": "Expert guidance for systematic backtesting of trading strategies. Use when developing, testing, stress-testing, or validating quantitative trading strategies. Covers \"beating ideas to death\" methodology, parameter robustness testing, slippage modeling, bias prevention, and interpreting backtest results. Applicable when user asks about backtesting, strategy validation, robustness testing, avoiding overfitting, or systematic trading development.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/backtest-expert/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "data-quality-checker",
+      "description": "Validate data quality in market analysis documents and blog articles before publication. Use when checking for price scale inconsistencies (ETF vs futures), instrument notation errors, date/day-of-week mismatches, allocation total errors, and unit mismatches. Supports English and Japanese content. Advisory mode -- flags issues as warnings for human review, not as blockers.",
+      "when_to_use": "Validate data quality in market analysis documents and blog articles before publication. Use when checking for price scale inconsistencies (ETF vs futures), instrument notation errors, date/day-of-week mismatches, allocation total errors, and unit mismatches. Supports English and Japanese content. Advisory mode -- flags issues as warnings for human review, not as blockers.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/data-quality-checker/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "drawdown-circuit-breaker",
+      "description": "Evaluate account-level drawdown circuit breaker rules from trader-memory-core state and decide whether new trade risk is allowed today. Uses realized P&L, losing-streak cooldowns, and weekly/monthly drawdown limits without any external API.",
+      "when_to_use": "Evaluate account-level drawdown circuit breaker rules from trader-memory-core state and decide whether new trade risk is allowed today. Uses realized P&L, losing-streak cooldowns, and weekly/monthly drawdown limits without any external API.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/drawdown-circuit-breaker/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "position-sizer",
+      "description": "Calculate risk-based position sizes for long stock trades. Use when user asks about position sizing, how many shares to buy, risk per trade, Kelly criterion, ATR-based sizing, fractional-share sizing, or portfolio risk allocation. Supports stop-loss distance calculation, volatility scaling, and sector concentration checks.",
+      "when_to_use": "Calculate risk-based position sizes for long stock trades. Use when user asks about position sizing, how many shares to buy, risk per trade, Kelly criterion, ATR-based sizing, fractional-share sizing, or portfolio risk allocation. Supports stop-loss distance calculation, volatility scaling, and sector concentration checks.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/position-sizer/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "pre-trade-discipline-gate",
+      "description": "Evaluate a local pre-trade checklist before manual order entry, blocking planless, oversized, revenge-risk, market-regime-blocked, or circuit-breaker-blocked entries while journaling the decision for trader-memory-core review.",
+      "when_to_use": "Evaluate a local pre-trade checklist before manual order entry, blocking planless, oversized, revenge-risk, market-regime-blocked, or circuit-breaker-blocked entries while journaling the decision for trader-memory-core review.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/pre-trade-discipline-gate/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    }
+  ]
+}

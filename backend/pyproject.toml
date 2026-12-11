@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+# Dependencies live in requirements.txt / requirements-dev.txt (single source).
+# This project is run from source (uvicorn app.main:app), not installed as a
+# distribution, so no [project].dependencies or console scripts are declared.
+[project]
+name = "tradeoinsano-backend"
+version = "0.1.0"
+requires-python = ">=3.14"
+
+[tool.ruff.lint]
+select = ["E", "I", "T", "F", "UP", "B"]
+ignore = ["B008"]
