@@ -15,12 +15,15 @@ from app.alerts.telegram import TelegramNotifier
 from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
 from app.core.config import settings
+from app.core.timeutils import today_local
 from app.data.market import sync_watchlist
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
 from app.models.paper import PaperPosition
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
 from app.portfolio.service import latest_prices, mark_and_close
+from app.reports.engine import generate_report
+from app.reports.snapshots import snapshot_equity
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
@@ -135,6 +138,37 @@ def _analyze_symbols(
     }
 
 
+def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
+    """Snapshot and generate daily (plus Friday weekly) reports."""
+    try:
+        snapshot_equity(db)
+    except Exception:  # noqa: BLE001 - reporting must not abort the cycle
+        logger.warning("Could not snapshot equity after the daily cycle")
+
+    kinds = ["daily"]
+    if today_local().weekday() == 4:
+        kinds.append("weekly")
+
+    for kind in kinds:
+        try:
+            report = generate_report(
+                db, kind, send=True, notifier=notifier
+            )
+        except Exception:  # noqa: BLE001 - one report must not abort
+            logger.warning("Could not generate %s report", kind)
+            continue
+        record_audit(
+            db,
+            actor=actor,
+            action="report.generated",
+            detail={
+                "kind": report.kind,
+                "period_end": report.period_end.isoformat(),
+                "id": report.id,
+            },
+        )
+
+
 def run_daily_cycle(
     db: Session,
     actor: str = "scheduler",
@@ -164,7 +198,7 @@ def run_daily_cycle(
                 record_audit(
                     db, actor=actor, action="cycle.skipped", detail=detail
                 )
-                return {
+                summary = {
                     **detail,
                     "status": "skipped",
                     "symbols": [],
@@ -172,28 +206,32 @@ def run_daily_cycle(
                     "errors": 0,
                     "price_errors": price_errors,
                 }
-            with client as active:
-                return _analyze_symbols(
-                    db,
-                    active,
-                    actor=actor,
-                    trigger=trigger,
-                    ran_at=ran_at,
-                    sync_results=sync_results,
-                    notifier=notifier,
-                    price_errors=price_errors,
-                )
+            else:
+                with client as active:
+                    summary = _analyze_symbols(
+                        db,
+                        active,
+                        actor=actor,
+                        trigger=trigger,
+                        ran_at=ran_at,
+                        sync_results=sync_results,
+                        notifier=notifier,
+                        price_errors=price_errors,
+                    )
+        else:
+            summary = _analyze_symbols(
+                db,
+                llm,
+                actor=actor,
+                trigger=trigger,
+                ran_at=ran_at,
+                sync_results=sync_results,
+                notifier=notifier,
+                price_errors=price_errors,
+            )
 
-        return _analyze_symbols(
-            db,
-            llm,
-            actor=actor,
-            trigger=trigger,
-            ran_at=ran_at,
-            sync_results=sync_results,
-            notifier=notifier,
-            price_errors=price_errors,
-        )
+        _generate_cycle_reports(db, actor, notifier)
+        return summary
     finally:
         if owns_notifier and notifier is not None:
             notifier.close()
