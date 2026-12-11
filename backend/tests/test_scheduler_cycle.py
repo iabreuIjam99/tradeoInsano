@@ -1,0 +1,193 @@
+"""Tests for the real daily cycle: sync, analyze, audit and skip."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+from app.llm.client import LLMError, LLMResult
+from app.models.audit import AuditEvent
+from app.models.backtest import BacktestRun
+from app.models.bar import Bar
+from app.models.instrument import Instrument
+from app.models.thesis import Thesis
+from app.models.watchlist import WatchlistItem
+from app.services.scheduler import run_daily_cycle
+
+TECHNICAL = {
+    "stance": "bullish",
+    "confidence": 0.7,
+    "observations": ["SMA20 > SMA50", "RSI14 en 62"],
+    "risks": ["Volatilidad intradía"],
+}
+NEWS = {
+    "stance": "neutral",
+    "confidence": 0.6,
+    "observations": ["Titular positivo", "Sin sorpresas macro"],
+    "risks": ["Evento de tipos"],
+}
+SYNTHESIS = {
+    "action": "buy",
+    "confidence": 0.7,
+    "entry": 100.0,
+    "stop": 95.0,
+    "target": 110.0,
+    "horizon_days": 30,
+    "thesis": "Ruptura con volumen y soporte en la media de 50.",
+    "risks": ["Stop ajustado"],
+}
+
+METRICS = {
+    "total_return": 0.12,
+    "sharpe": 1.1,
+    "max_drawdown": 0.08,
+    "n_trades": 12,
+}
+
+
+def seed_symbol(db, symbol: str, days: int = 120) -> None:
+    db.add(Instrument(symbol=symbol, name=symbol, sector="Technology"))
+    start = date.today() - timedelta(days=days - 1)
+    for index in range(days):
+        db.add(
+            Bar(
+                symbol=symbol,
+                date=start + timedelta(days=index),
+                open=99.8,
+                high=100.5,
+                low=99.5,
+                close=100.0,
+                volume=1_000_000 + index,
+            )
+        )
+    db.add(WatchlistItem(symbol=symbol))
+    blob = {
+        "metrics": METRICS,
+        "is_metrics": METRICS,
+        "oos_metrics": METRICS,
+        "config": {},
+        "n_trials": 4,
+        "engine_version": "2",
+    }
+    db.add(
+        BacktestRun(
+            symbol=symbol,
+            strategy="sma_cross",
+            params_json="{}",
+            initial_cash=10_000.0,
+            data_hash="a" * 64,
+            metrics_json=json.dumps(blob),
+            segments_json=json.dumps(
+                [
+                    {
+                        "train_end": 90,
+                        "start": 95,
+                        "end": 120,
+                        "metrics": METRICS,
+                    }
+                ]
+            ),
+            equity_json="[]",
+        )
+    )
+    db.commit()
+
+
+def _symbol(messages: list[dict]) -> str:
+    text = " ".join(str(item.get("content", "")) for item in messages)
+    for candidate in ("AAPL", "MSFT", "NVDA"):
+        if candidate in text:
+            return candidate
+    return ""
+
+
+class CycleFakeLLM:
+    def __init__(self, fail_symbol: str | None = None) -> None:
+        self.fail_symbol = fail_symbol
+        self.counts: dict[str, int] = {}
+        self.calls: list[list[dict]] = []
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        self.calls.append(messages)
+        symbol = _symbol(messages)
+        count = self.counts.get(symbol, 0)
+        system = str(messages[0].get("content", ""))
+        if count == 0 and symbol == self.fail_symbol:
+            raise LLMError("LLM timeout")
+        self.counts[symbol] = count + 1
+        if "analista técnico" in system:
+            payload = TECHNICAL
+        elif "analista de noticias" in system:
+            payload = NEWS
+        else:
+            payload = SYNTHESIS
+        return LLMResult(
+            content=json.dumps(payload),
+            model="fake-model",
+            usage={
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+            },
+        )
+
+
+def test_cycle_analyzes_three_and_isolates_one_failure(
+    client, db_session, monkeypatch
+):
+    for symbol in ("AAPL", "MSFT", "NVDA"):
+        seed_symbol(db_session, symbol)
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeLLM(fail_symbol="MSFT")
+
+    summary = run_daily_cycle(db_session, llm=fake)
+
+    assert summary["status"] == "completed"
+    assert summary["analyzed"] == 2
+    assert summary["errors"] == 1
+    assert len(summary["symbols"]) == 3
+    failed = next(
+        item for item in summary["symbols"] if item["symbol"] == "MSFT"
+    )
+    assert failed["error"] == "LLM timeout"
+    assert db_session.query(Thesis).count() == 2
+    symbols = {
+        row.symbol for row in db_session.query(Thesis).all()
+    }
+    assert symbols == {"AAPL", "NVDA"}
+
+    audits = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.run")
+        .all()
+    )
+    assert len(audits) == 3
+    details = [json.loads(row.detail_json) for row in audits]
+    assert all(
+        set(item) == {"symbol", "thesis_id", "gate_status", "error"}
+        for item in details
+    )
+    assert any(item["error"] == "LLM timeout" for item in details)
+    assert sum(1 for item in details if item["thesis_id"]) == 2
+
+
+def test_cycle_without_llm_is_skipped(client, db_session):
+    seed_symbol(db_session, "AAPL")
+
+    summary = run_daily_cycle(db_session)
+
+    assert summary["status"] == "skipped"
+    assert summary["reason"] == "llm_not_configured"
+    assert summary["symbols"] == []
+    assert db_session.query(Thesis).count() == 0
+    audits = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.skipped")
+        .all()
+    )
+    assert len(audits) == 1
+    detail = json.loads(audits[0].detail_json)
+    assert detail["reason"] == "llm_not_configured"
+    assert detail["trigger"] == "scheduled"

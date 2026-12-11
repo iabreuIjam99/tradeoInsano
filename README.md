@@ -69,9 +69,10 @@ El token de sesión se guarda en el `localStorage` del navegador
 ## Scheduler
 
 Con el backend arrancado, APScheduler programa el ciclo diario de lunes a
-viernes a las 18:15 en `America/Santo_Domingo`. En Fase 0 solo escribe un
-evento de auditoría `cycle.stub`; el botón **Ejecutar ciclo ahora** del panel
-lanza ese mismo stub manualmente.
+viernes a las 18:15 en `America/Santo_Domingo`. El ciclo sincroniza la
+watchlist, analiza hasta tres símbolos y registra un evento `cycle.run` por
+símbolo; si no hay LLM configurado registra `cycle.skipped` sin fallar. El
+botón **Ejecutar ciclo ahora** del panel lanza el mismo ciclo manualmente.
 
 Para arrancar el backend sin el scheduler (por ejemplo en tests o desarrollo):
 

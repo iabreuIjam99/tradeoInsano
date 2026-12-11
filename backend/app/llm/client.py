@@ -111,31 +111,36 @@ class LLMClient:
                 headers=headers,
                 json=payload,
             )
+        except httpx.TimeoutException as exc:
+            raise LLMError("LLM timeout") from exc
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
-            raise LLMError("LLM request failed") from exc
+            raise LLMError("LLM network") from exc
 
         if response.status_code != 200:
-            raise LLMError(f"LLM HTTP {response.status_code}")
+            if response.status_code in (401, 403):
+                raise LLMError("LLM auth")
+            # Never include the provider body; the status alone is enough.
+            raise LLMError("LLM model response")
 
         try:
             data = response.json()
         except (TypeError, ValueError) as exc:
-            raise LLMError("Invalid LLM response") from exc
+            raise LLMError("LLM model response") from exc
         if not isinstance(data, dict):
-            raise LLMError("Invalid LLM response")
+            raise LLMError("LLM model response")
 
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
-            raise LLMError("Invalid LLM response")
+            raise LLMError("LLM model response")
         first = choices[0]
         if not isinstance(first, dict):
-            raise LLMError("Invalid LLM response")
+            raise LLMError("LLM model response")
         message = first.get("message")
         if not isinstance(message, dict):
-            raise LLMError("Invalid LLM response")
+            raise LLMError("LLM model response")
         content = message.get("content")
         if not isinstance(content, str) or not content:
-            raise LLMError("Invalid LLM response")
+            raise LLMError("LLM model response")
 
         usage = data.get("usage")
         if not isinstance(usage, dict):

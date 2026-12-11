@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from sqlalchemy.orm import Session
 
 from app.analytics.indicators import compute_indicators
+from app.data.market import freshness
 from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
@@ -72,10 +73,17 @@ def build_context(
     context_bars = all_bars[-output_limit:] if output_limit else []
     indicators = compute_indicators(indicator_bars)
 
+    # Point-in-time guard: never show headlines published after the last bar.
+    as_of_date = ordered_rows[-1].date
+    as_of_cutoff = datetime.combine(as_of_date, time.max)
     news_rows = (
         db.query(NewsItem)
-        .filter(NewsItem.symbol == normalized)
-        .order_by(NewsItem.published_at.desc().nullslast())
+        .filter(
+            NewsItem.symbol == normalized,
+            NewsItem.published_at.isnot(None),
+            NewsItem.published_at <= as_of_cutoff,
+        )
+        .order_by(NewsItem.published_at.desc())
         .limit(max(0, int(news_limit)))
         .all()
     )
@@ -93,6 +101,9 @@ def build_context(
         "name": instrument.name,
         "sector": instrument.sector,
         "as_of": all_bars[-1]["date"],
+        "stale": freshness(as_of_date),
+        "reference_close": all_bars[-1]["close"],
+        "atr14": indicators.get("atr14"),
         "bars": context_bars,
         "indicators": indicators,
         "news": news,

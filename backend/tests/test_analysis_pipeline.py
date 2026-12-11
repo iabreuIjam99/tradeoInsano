@@ -10,6 +10,7 @@ import pytest
 from app.analysis.gate import evaluate_thesis
 from app.analysis.pipeline import AnalysisError, parse_json_response, run_analysis
 from app.llm.client import LLMError, LLMResult
+from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
@@ -67,9 +68,9 @@ def json_text(payload: dict) -> str:
 
 def seed_market(db, symbol: str = "AAPL", days: int = 120) -> None:
     db.add(Instrument(symbol=symbol, name="Apple Inc.", sector="Technology"))
-    start = date(2024, 1, 1)
+    start = date.today() - timedelta(days=days - 1)
     for index in range(days):
-        close = 100.0 + index * 0.5
+        close = 100.0
         db.add(
             Bar(
                 symbol=symbol,
@@ -103,6 +104,62 @@ def gate_evidence() -> list[dict]:
     ]
 
 
+def metrics_payload() -> dict:
+    return {
+        "total_return": 0.12,
+        "sharpe": 1.1,
+        "max_drawdown": 0.08,
+        "n_trades": 12,
+    }
+
+
+def valid_backtest() -> dict:
+    return {
+        "metrics": metrics_payload(),
+        "is_metrics": metrics_payload(),
+        "oos_metrics": metrics_payload(),
+        "data_hash": "a" * 64,
+        "strategy": "sma_cross",
+        "folds": 1,
+    }
+
+
+def seed_backtest(
+    db, symbol: str = "AAPL", strategies: str = "sma_cross"
+) -> BacktestRun:
+    blob = {
+        "metrics": metrics_payload(),
+        "is_metrics": metrics_payload(),
+        "oos_metrics": metrics_payload(),
+        "config": {},
+        "n_trials": 4,
+        "engine_version": "2",
+    }
+    row = BacktestRun(
+        symbol=symbol,
+        strategy=strategies,
+        params_json="{}",
+        initial_cash=10_000.0,
+        data_hash="a" * 64,
+        metrics_json=json.dumps(blob),
+        segments_json=json.dumps(
+            [
+                {
+                    "train_end": 90,
+                    "start": 95,
+                    "end": 120,
+                    "metrics": metrics_payload(),
+                }
+            ]
+        ),
+        equity_json="[]",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 def test_parse_json_response_variants():
     assert parse_json_response('{"a": 1}') == {"a": 1}
     assert parse_json_response('```json\n{"a": 1}\n```') == {"a": 1}
@@ -131,6 +188,7 @@ def test_parse_json_response_fence_with_trailing_prose():
 
 def test_pipeline_runs_three_calls_and_persists(client, db_session):
     seed_market(db_session)
+    seed_backtest(db_session)
     SecretsStore(db_session).set("llm.api_key", "sk-canary")
     fake = FakeLLM(
         [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
@@ -150,6 +208,12 @@ def test_pipeline_runs_three_calls_and_persists(client, db_session):
     }
     assert result.model == "fake-model"
     assert isinstance(result.thesis_id, int)
+    assert result.stale is False
+    assert result.as_of == date.today().isoformat()
+    assert result.backtest is not None
+    assert result.backtest["strategy"] == "sma_cross"
+    assert result.backtest["data_hash"] == "a" * 64
+    assert len(result.context_hash) == 64
     assert "sk-canary" not in json.dumps(fake.calls)
     assert "AAPL" in fake.calls[0][1]["content"]
     assert "Informes de agentes" in fake.calls[2][1]["content"]
@@ -221,7 +285,9 @@ def test_gate_invalid_prices_rejected():
 def test_gate_confidence_thresholds(confidence, expected):
     thesis = dict(SYNTHESIS, confidence=confidence)
 
-    status, _ = evaluate_thesis(thesis, gate_evidence())
+    status, _ = evaluate_thesis(
+        thesis, gate_evidence(), backtest=valid_backtest()
+    )
 
     assert status == expected
 
@@ -233,7 +299,9 @@ def test_gate_confidence_thresholds(confidence, expected):
 def test_gate_reward_risk_boundary(target, expected):
     thesis = dict(SYNTHESIS, target=target)
 
-    status, _ = evaluate_thesis(thesis, gate_evidence())
+    status, _ = evaluate_thesis(
+        thesis, gate_evidence(), backtest=valid_backtest()
+    )
 
     assert status == expected
 
@@ -279,7 +347,9 @@ def test_gate_avoid_is_not_applicable():
 def test_gate_horizon_boundaries(horizon, expected):
     thesis = dict(SYNTHESIS, horizon_days=horizon)
 
-    status, _ = evaluate_thesis(thesis, gate_evidence())
+    status, _ = evaluate_thesis(
+        thesis, gate_evidence(), backtest=valid_backtest()
+    )
 
     assert status == expected
 
@@ -404,6 +474,7 @@ def test_empty_or_blank_observations_need_review(
     client, db_session, observations
 ):
     seed_market(db_session)
+    seed_backtest(db_session)
     technical = dict(TECHNICAL, observations=observations)
     news = dict(NEWS, observations=observations)
     fake = FakeLLM(
@@ -420,3 +491,187 @@ def test_empty_or_blank_observations_need_review(
     assert not any(
         item["kind"] == "observation" for item in result.evidence
     )
+
+
+def market_context(**overrides) -> dict:
+    context = {
+        "symbol": "AAPL",
+        "stale": False,
+        "reference_close": 100.0,
+        "atr14": 1.0,
+    }
+    context.update(overrides)
+    return context
+
+
+def test_gate_approved_with_anchored_context_and_backtest():
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(),
+        backtest=valid_backtest(),
+    )
+
+    assert status == "approved", reasons
+
+
+def test_gate_far_entry_and_micro_stop_rejected():
+    thesis = dict(
+        SYNTHESIS, entry=1000.0, stop=999.99, target=1000.015
+    )
+
+    status, reasons = evaluate_thesis(
+        thesis,
+        gate_evidence(),
+        context=market_context(),
+        backtest=valid_backtest(),
+    )
+
+    assert status == "rejected"
+    assert any("±10%" in reason for reason in reasons)
+    assert any("Stop demasiado cerca" in reason for reason in reasons)
+
+
+def test_gate_micro_stop_below_atr_rejected():
+    thesis = dict(SYNTHESIS, entry=100.0, stop=99.9, target=110.0)
+
+    status, reasons = evaluate_thesis(
+        thesis,
+        gate_evidence(),
+        context=market_context(atr14=2.0),
+        backtest=valid_backtest(),
+    )
+
+    assert status == "rejected"
+    assert any("Stop demasiado cerca" in reason for reason in reasons)
+
+
+def test_gate_absurd_target_rejected():
+    thesis = dict(SYNTHESIS, entry=100.0, stop=95.0, target=200.0)
+
+    status, reasons = evaluate_thesis(
+        thesis,
+        gate_evidence(),
+        context=market_context(),
+        backtest=valid_backtest(),
+    )
+
+    assert status == "rejected"
+    assert any("Objetivo fuera de rango" in reason for reason in reasons)
+
+
+def test_gate_bearish_agents_need_review():
+    agents = {
+        "technical": {"stance": "bearish"},
+        "news": {"stance": "bearish"},
+    }
+
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(),
+        agents=agents,
+        backtest=valid_backtest(),
+    )
+
+    assert status == "needs_review"
+    assert "Agentes en contra" in reasons
+
+
+def test_gate_stale_context_rejected():
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(stale=True),
+        backtest=valid_backtest(),
+    )
+
+    assert status == "rejected"
+    assert reasons == ["Datos stale"]
+
+
+def test_pipeline_without_backtest_needs_review(client, db_session):
+    seed_market(db_session)
+    fake = FakeLLM(
+        [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
+    )
+
+    result = run_analysis(db_session, "AAPL", fake)
+
+    assert result.gate_status == "needs_review"
+    assert "Sin backtest" in result.gate_reasons
+    assert result.backtest is None
+    row = db_session.get(Thesis, result.thesis_id)
+    assert row is not None
+    assert row.backtest_run_id is None
+    assert row.backtest_metrics_json is None
+
+
+def test_pipeline_uses_symbol_backtest(client, db_session):
+    seed_market(db_session)
+    seed_backtest(db_session)
+    fake = FakeLLM(
+        [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
+    )
+
+    result = run_analysis(db_session, "AAPL", fake)
+
+    assert result.gate_status == "approved"
+    assert result.backtest is not None
+    row = db_session.get(Thesis, result.thesis_id)
+    assert row is not None
+    assert row.backtest_run_id is not None
+    stored = json.loads(row.backtest_metrics_json)
+    assert set(stored) == {
+        "metrics",
+        "is_metrics",
+        "oos_metrics",
+        "data_hash",
+        "strategy",
+    }
+    assert stored["metrics"]["sharpe"] == 1.1
+
+
+def test_pipeline_explicit_backtest_from_other_symbol_needs_review(
+    client, db_session
+):
+    seed_market(db_session)
+    other = seed_backtest(db_session, symbol="MSFT")
+    fake = FakeLLM(
+        [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
+    )
+
+    result = run_analysis(
+        db_session, "AAPL", fake, backtest_run_id=other.id
+    )
+
+    assert result.gate_status == "needs_review"
+    assert "Sin backtest" in result.gate_reasons
+    assert result.backtest is None
+
+
+def test_pipeline_backtest_without_folds_rejected(client, db_session):
+    seed_market(db_session)
+    row = seed_backtest(db_session)
+    row.segments_json = "[]"
+    db_session.commit()
+    fake = FakeLLM(
+        [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
+    )
+
+    result = run_analysis(db_session, "AAPL", fake)
+
+    assert result.gate_status == "rejected"
+    assert any("Backtest inválido" in reason for reason in result.gate_reasons)
+
+
+def test_pipeline_missing_explicit_backtest_raises(client, db_session):
+    seed_market(db_session)
+    fake = FakeLLM(
+        [json_text(TECHNICAL), json_text(NEWS), json_text(SYNTHESIS)]
+    )
+
+    with pytest.raises(AnalysisError):
+        run_analysis(db_session, "AAPL", fake, backtest_run_id=9999)
+
+    assert db_session.query(Thesis).count() == 0

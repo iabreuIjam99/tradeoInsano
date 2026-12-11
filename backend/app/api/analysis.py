@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,6 +15,7 @@ from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
 from app.api.deps import get_current_user, get_db
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
+from app.models.backtest import BacktestRun
 from app.models.thesis import Thesis
 from app.models.user import User
 from app.services.audit import record_audit
@@ -22,14 +25,24 @@ router = APIRouter(
     tags=["analysis"],
     dependencies=[Depends(get_current_user)],
 )
+alias_router = APIRouter(
+    tags=["analysis"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 class RunIn(BaseModel):
     symbol: str
+    backtest_run_id: int | None = None
 
 
-def get_llm(db: Session = Depends(get_db)) -> LLMClient:
-    return LLMClient.from_settings(db)
+def get_llm(db: Session = Depends(get_db)) -> Iterator[LLMClient]:
+    """Yield a configured client and always close it after the request."""
+    llm = LLMClient.from_settings(db)
+    try:
+        yield llm
+    finally:
+        llm.close()
 
 
 def _json_obj(raw: str | None) -> dict:
@@ -66,7 +79,14 @@ def _detail(row: Thesis) -> dict:
     target = float(row.target)
     reward_risk = None
     if entry > stop:
-        reward_risk = (target - entry) / (entry - stop)
+        candidate = (target - entry) / (entry - stop)
+        if math.isfinite(candidate):
+            reward_risk = candidate
+    backtest = (
+        _json_obj(row.backtest_metrics_json)
+        if row.backtest_metrics_json
+        else None
+    )
     return {
         "id": row.id,
         "symbol": row.symbol,
@@ -86,6 +106,13 @@ def _detail(row: Thesis) -> dict:
         "usage": _json_obj(row.usage_json),
         "created_at": _as_utc_iso(row.created_at),
         "rr": reward_risk,
+        "as_of": row.as_of,
+        "stale": row.stale,
+        "reference_close": row.reference_close,
+        "atr14": row.atr14,
+        "backtest_run_id": row.backtest_run_id,
+        "backtest": backtest,
+        "context_hash": row.context_hash,
     }
 
 
@@ -114,9 +141,23 @@ def run_analysis_endpoint(
     if not symbol:
         raise HTTPException(status_code=422, detail="Symbol is required")
 
+    if body.backtest_run_id is not None:
+        run = db.get(BacktestRun, body.backtest_run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=422, detail="Backtest run not found"
+            )
+        if run.symbol != symbol:
+            raise HTTPException(
+                status_code=422,
+                detail="Backtest run does not match the analyzed symbol",
+            )
+
     try:
-        with llm as active:
-            result = run_analysis(db, symbol, active)
+        # ``get_llm`` owns the client lifecycle (yield dependency + finally).
+        result = run_analysis(
+            db, symbol, llm, backtest_run_id=body.backtest_run_id
+        )
     except LLMNotConfigured as exc:
         raise HTTPException(
             status_code=422, detail="LLM not configured"
@@ -147,6 +188,7 @@ def run_analysis_endpoint(
 
 
 @router.get("/theses")
+@alias_router.get("/theses")
 def list_theses(
     limit: int = Query(default=20, ge=1, le=100),
     h: User = Depends(get_current_user),
@@ -162,6 +204,7 @@ def list_theses(
 
 
 @router.get("/theses/{thesis_id}")
+@alias_router.get("/theses/{thesis_id}")
 def get_thesis(
     thesis_id: int,
     h: User = Depends(get_current_user),

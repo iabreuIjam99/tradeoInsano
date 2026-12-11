@@ -33,6 +33,9 @@ def _as_utc_iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
+_CYCLE_ACTIONS = ("cycle.run", "cycle.skipped", "cycle.stub")
+
+
 def _last_cycle_at(last_cycle: AuditEvent | None) -> str | None:
     """Prefer the exact ISO timestamp stored in the audit detail."""
     if last_cycle is None:
@@ -43,7 +46,7 @@ def _last_cycle_at(last_cycle: AuditEvent | None) -> str | None:
         if isinstance(ran_at, str):
             return _as_utc_iso(datetime.fromisoformat(ran_at))
     except (TypeError, ValueError):
-        logger.warning("Could not parse cycle.stub audit detail", exc_info=True)
+        logger.warning("Could not parse cycle audit detail", exc_info=True)
     return _as_utc_iso(last_cycle.created_at)
 
 
@@ -73,7 +76,7 @@ def get_summary(
     try:
         last_cycle = (
             db.query(AuditEvent)
-            .filter(AuditEvent.action == "cycle.stub")
+            .filter(AuditEvent.action.in_(_CYCLE_ACTIONS))
             .order_by(AuditEvent.id.desc())
             .first()
         )

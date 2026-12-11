@@ -2,7 +2,15 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+)
 
 from app.core.db import Base
 
@@ -26,6 +34,13 @@ class Thesis(Base):
     gate_reasons_json = Column(Text, nullable=False)
     model = Column(String(100), nullable=False)
     usage_json = Column(Text, nullable=False)
+    backtest_run_id = Column(Integer, nullable=True)
+    backtest_metrics_json = Column(Text, nullable=True)
+    as_of = Column(String(20), nullable=True)
+    stale = Column(Boolean, nullable=True)
+    reference_close = Column(Float, nullable=True)
+    atr14 = Column(Float, nullable=True)
+    context_hash = Column(String(64), nullable=True)
     created_at = Column(
         DateTime, default=lambda: datetime.now(UTC), nullable=False
     )

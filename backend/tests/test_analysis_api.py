@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from app.api.analysis import get_llm
 from app.llm.client import LLMError, LLMNotConfigured, LLMResult
 from app.models.audit import AuditEvent
+from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
@@ -78,9 +79,9 @@ def auth_headers(client) -> dict:
 
 def seed_market(db, symbol: str = "AAPL", days: int = 120) -> None:
     db.add(Instrument(symbol=symbol, name="Apple Inc.", sector="Technology"))
-    start = date(2024, 1, 1)
+    start = date.today() - timedelta(days=days - 1)
     for index in range(days):
-        close = 100.0 + index * 0.5
+        close = 100.0
         db.add(
             Bar(
                 symbol=symbol,
@@ -103,6 +104,49 @@ def seed_market(db, symbol: str = "AAPL", days: int = 120) -> None:
             )
         )
     db.commit()
+
+
+def metrics_payload() -> dict:
+    return {
+        "total_return": 0.12,
+        "sharpe": 1.1,
+        "max_drawdown": 0.08,
+        "n_trades": 12,
+    }
+
+
+def seed_backtest(db, symbol: str = "AAPL") -> BacktestRun:
+    blob = {
+        "metrics": metrics_payload(),
+        "is_metrics": metrics_payload(),
+        "oos_metrics": metrics_payload(),
+        "config": {},
+        "n_trials": 4,
+        "engine_version": "2",
+    }
+    row = BacktestRun(
+        symbol=symbol,
+        strategy="sma_cross",
+        params_json="{}",
+        initial_cash=10_000.0,
+        data_hash="a" * 64,
+        metrics_json=json.dumps(blob),
+        segments_json=json.dumps(
+            [
+                {
+                    "train_end": 90,
+                    "start": 95,
+                    "end": 120,
+                    "metrics": metrics_payload(),
+                }
+            ]
+        ),
+        equity_json="[]",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
 def override_llm(client, llm) -> None:
@@ -151,11 +195,14 @@ def test_requires_auth(client):
     )
     assert client.get("/api/analysis/theses").status_code == 401
     assert client.get("/api/analysis/theses/1").status_code == 401
+    assert client.get("/api/theses").status_code == 401
+    assert client.get("/api/theses/1").status_code == 401
 
 
 def test_run_success_persists_and_audits(client, db):
     headers = auth_headers(client)
     seed_market(db)
+    backtest = seed_backtest(db)
     SecretsStore(db).set("llm.api_key", "sk-canary")
     fake = valid_fake()
     override_llm(client, fake)
@@ -170,16 +217,23 @@ def test_run_success_persists_and_audits(client, db):
     assert body["action"] == "buy"
     assert body["gate_status"] == "approved"
     assert body["rr"] == 2.0
+    assert body["as_of"] == date.today().isoformat()
+    assert body["stale"] is False
+    assert body["backtest_run_id"] == backtest.id
+    assert body["backtest"]["strategy"] == "sma_cross"
+    assert body["reference_close"] == 100.0
+    assert len(body["context_hash"]) == 64
     assert len(body["evidence"]) >= 3
     assert body["usage"]["total_tokens"] > 0
     assert datetime.fromisoformat(body["created_at"])
-    assert fake.closed is True
     assert "sk-canary" not in response.text
 
     row = db.get(Thesis, body["id"])
     assert row is not None
     assert row.symbol == "AAPL"
     assert row.gate_status == "approved"
+    assert row.backtest_run_id == backtest.id
+    assert row.as_of == date.today().isoformat()
     assert len(fake.calls) == 3
 
     listing = client.get("/api/analysis/theses", headers=headers)
@@ -218,6 +272,91 @@ def test_run_success_persists_and_audits(client, db):
     assert audit_detail["gate_status"] == "approved"
 
 
+def test_run_without_backtest_needs_review(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    fake = valid_fake()
+    override_llm(client, fake)
+
+    response = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["gate_status"] == "needs_review"
+    assert "Sin backtest" in body["gate_reasons"]
+    assert body["backtest"] is None
+    assert body["as_of"] == date.today().isoformat()
+
+
+def test_run_rejects_backtest_from_another_symbol(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    other = seed_backtest(db, symbol="MSFT")
+    fake = valid_fake()
+    override_llm(client, fake)
+
+    response = client.post(
+        "/api/analysis/run",
+        headers=headers,
+        json={"symbol": "AAPL", "backtest_run_id": other.id},
+    )
+
+    assert response.status_code == 422
+    assert "does not match" in response.json()["detail"]
+    assert db.query(Thesis).count() == 0
+    assert fake.calls == []
+
+
+def test_run_missing_backtest_returns_422(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    fake = valid_fake()
+    override_llm(client, fake)
+
+    response = client.post(
+        "/api/analysis/run",
+        headers=headers,
+        json={"symbol": "AAPL", "backtest_run_id": 9999},
+    )
+
+    assert response.status_code == 422
+    assert db.query(Thesis).count() == 0
+
+
+def test_run_explicit_valid_backtest(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    backtest = seed_backtest(db)
+    fake = valid_fake()
+    override_llm(client, fake)
+
+    response = client.post(
+        "/api/analysis/run",
+        headers=headers,
+        json={"symbol": "AAPL", "backtest_run_id": backtest.id},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["gate_status"] == "approved"
+    assert body["backtest_run_id"] == backtest.id
+
+
+def test_theses_alias_matches_analysis_routes(client, db):
+    headers = auth_headers(client)
+    row = add_thesis(db, datetime(2024, 1, 1, tzinfo=UTC))
+
+    listing = client.get("/api/theses", headers=headers)
+    detail = client.get(f"/api/theses/{row.id}", headers=headers)
+
+    assert listing.status_code == 200
+    assert listing.json()["theses"][0]["id"] == row.id
+    assert detail.status_code == 200
+    assert detail.json()["id"] == row.id
+
+
 def test_run_no_llm_config(client):
     headers = auth_headers(client)
 
@@ -246,7 +385,6 @@ def test_run_no_bars(client, db):
     assert response.status_code == 404
     assert "No market data for AAPL" in response.json()["detail"]
     assert db.query(Thesis).count() == 0
-    assert fake.closed is True
 
 
 def test_run_llm_error_returns_502_without_persisting(client, db):
@@ -262,7 +400,6 @@ def test_run_llm_error_returns_502_without_persisting(client, db):
     assert response.status_code == 502
     assert response.json()["detail"] == "Analysis failed"
     assert db.query(Thesis).count() == 0
-    assert fake.closed is True
 
 
 def test_list_limit(client, db):

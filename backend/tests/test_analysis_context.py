@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -18,7 +18,7 @@ def insert_market(db, symbol: str = "AAPL", days: int = 120) -> None:
     db.add(
         Instrument(symbol=symbol, name="Apple Inc.", sector="Technology")
     )
-    start = date(2024, 1, 1)
+    start = date.today() - timedelta(days=days - 1)
     for index in range(days):
         close = 100.0 + index * 0.5
         db.add(
@@ -51,6 +51,15 @@ def insert_market(db, symbol: str = "AAPL", days: int = 120) -> None:
             published_at=None,
         )
     )
+    db.add(
+        NewsItem(
+            symbol=symbol,
+            title="Future headline",
+            publisher="Wire",
+            link="https://example.com/future",
+            published_at=datetime.now(UTC) + timedelta(days=2),
+        )
+    )
     db.commit()
 
 
@@ -63,14 +72,21 @@ def test_build_context(client, db_session):
     assert context["symbol"] == "AAPL"
     assert context["name"] == "Apple Inc."
     assert context["sector"] == "Technology"
-    assert context["as_of"] == "2024-04-29"
+    today = date.today().isoformat()
+    assert context["as_of"] == today
+    assert context["stale"] is False
+    assert context["reference_close"] == 159.5
+    assert context["atr14"] is not None
     assert len(context["bars"]) == 90
     assert set(context["bars"][0]) == {"date", "close", "volume"}
-    assert context["bars"][-1]["date"] == "2024-04-29"
+    assert context["bars"][-1]["date"] == today
     assert context["indicators"]["sma20"] is not None
     assert len(context["news"]) == 8
     assert context["news"][0]["title"] == "News 9"
     assert all(item["published_at"] is not None for item in context["news"])
+    assert "Future headline" not in {
+        item["title"] for item in context["news"]
+    }
     assert set(context["news"][0]) == {
         "title",
         "publisher",
@@ -95,6 +111,30 @@ def test_build_context_unknown_symbol(client, db_session):
         build_context(db_session, "NOPE")
 
     assert "No market data for NOPE" in str(exc.value)
+
+
+def test_build_context_marks_stale_market(client, db_session):
+    db_session.add(
+        Instrument(symbol="OLD", name="Old Co.", sector="Technology")
+    )
+    db_session.add(
+        Bar(
+            symbol="OLD",
+            date=date.today() - timedelta(days=30),
+            open=10.0,
+            high=10.5,
+            low=9.5,
+            close=10.0,
+            volume=100,
+        )
+    )
+    db_session.commit()
+
+    context = build_context(db_session, "OLD")
+
+    assert context["stale"] is True
+    assert context["reference_close"] == 10.0
+    assert context["atr14"] is None
 
 
 def test_build_context_without_bars(client, db_session):

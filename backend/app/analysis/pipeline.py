@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from app.analysis.context import build_context
 from app.analysis.gate import evaluate_thesis
 from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
+from app.models.backtest import BacktestRun
 from app.models.thesis import Thesis
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
@@ -40,6 +42,10 @@ class ThesisResult:
     model: str
     thesis_id: int
     created_at: datetime
+    as_of: str | None
+    stale: bool | None
+    backtest: dict | None
+    context_hash: str
 
 
 def parse_json_response(text: str) -> dict:
@@ -152,7 +158,9 @@ def _chat(llm, messages: list[dict]):
     try:
         return llm.chat(messages)
     except LLMError as exc:
-        raise AnalysisError("LLM request failed") from exc
+        # Already sanitized/categorized by the client (timeout/network/auth/
+        # model response); never expose provider payloads here.
+        raise AnalysisError(str(exc) or "LLM request failed") from exc
 
 
 def _parse_or_error(content: object) -> dict:
@@ -234,9 +242,101 @@ def _dump(value: object) -> str:
     )
 
 
-def run_analysis(db, symbol: str, llm) -> ThesisResult:
+def _context_hash(context: dict) -> str:
+    payload = _dump(context).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _json_obj(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _json_list(raw: str | None) -> list:
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _finite_json(value: object) -> object:
+    """Replace non-finite floats recursively so strict JSON never fails."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _finite_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_json(item) for item in value]
+    return value
+
+
+def _backtest_snapshot(row: BacktestRun) -> tuple[dict, int]:
+    """Return the persisted snapshot and the number of walk-forward folds."""
+    blob = _json_obj(row.metrics_json)
+    metrics = blob.get("metrics")
+    is_metrics = blob.get("is_metrics")
+    oos_metrics = blob.get("oos_metrics")
+    snapshot = _finite_json(
+        {
+            "metrics": metrics if isinstance(metrics, dict) else {},
+            "is_metrics": is_metrics if isinstance(is_metrics, dict) else {},
+            "oos_metrics": oos_metrics if isinstance(oos_metrics, dict) else {},
+            "data_hash": row.data_hash,
+            "strategy": row.strategy,
+        }
+    )
+    assert isinstance(snapshot, dict)
+    segments = _json_list(row.segments_json)
+    folds = sum(1 for item in segments if isinstance(item, dict))
+    return snapshot, folds
+
+
+def _load_backtest(
+    db, symbol: str, backtest_run_id: int | None
+) -> tuple[BacktestRun | None, dict | None, int]:
+    """Resolve the requested backtest or the latest one for ``symbol``."""
+    if backtest_run_id is not None:
+        row = db.get(BacktestRun, int(backtest_run_id))
+        if row is None:
+            raise AnalysisError("Backtest not found")
+        if row.symbol != symbol:
+            # A run from another symbol is not evidence for this thesis.
+            return None, None, 0
+    else:
+        row = (
+            db.query(BacktestRun)
+            .filter(BacktestRun.symbol == symbol)
+            .order_by(BacktestRun.created_at.desc(), BacktestRun.id.desc())
+            .first()
+        )
+    if row is None:
+        return None, None, 0
+    snapshot, folds = _backtest_snapshot(row)
+    return row, snapshot, folds
+
+
+def run_analysis(
+    db, symbol: str, llm, backtest_run_id: int | None = None
+) -> ThesisResult:
     """Run two role calls plus synthesis, gate, persist and return the thesis."""
     context = build_context(db, symbol)
+    normalized = str(context["symbol"])
+    backtest_row, backtest_snapshot, folds = _load_backtest(
+        db, normalized, backtest_run_id
+    )
+    gate_backtest = (
+        None
+        if backtest_snapshot is None
+        else {**backtest_snapshot, "folds": folds}
+    )
 
     usage = {key: 0 for key in _USAGE_KEYS}
     model = ""
@@ -270,10 +370,17 @@ def run_analysis(db, symbol: str, llm) -> ThesisResult:
     thesis = _validate_thesis(data)
 
     evidence = _build_evidence(context, agent_outputs)
-    gate_status, gate_reasons = evaluate_thesis(thesis, evidence)
+    gate_status, gate_reasons = evaluate_thesis(
+        thesis,
+        evidence,
+        context=context,
+        agents=agent_outputs,
+        backtest=gate_backtest,
+    )
+    context_hash = _context_hash(context)
 
     row = Thesis(
-        symbol=str(context["symbol"]),
+        symbol=normalized,
         action=thesis["action"],
         confidence=thesis["confidence"],
         entry=thesis["entry"],
@@ -288,6 +395,17 @@ def run_analysis(db, symbol: str, llm) -> ThesisResult:
         gate_reasons_json=_dump(gate_reasons),
         model=model,
         usage_json=_dump(usage),
+        backtest_run_id=backtest_row.id if backtest_row is not None else None,
+        backtest_metrics_json=(
+            _dump(backtest_snapshot)
+            if backtest_snapshot is not None
+            else None
+        ),
+        as_of=context.get("as_of"),
+        stale=bool(context.get("stale")),
+        reference_close=context.get("reference_close"),
+        atr14=context.get("atr14"),
+        context_hash=context_hash,
     )
     db.add(row)
     db.commit()
@@ -303,4 +421,8 @@ def run_analysis(db, symbol: str, llm) -> ThesisResult:
         model=model,
         thesis_id=row.id,
         created_at=row.created_at,
+        as_of=row.as_of,
+        stale=row.stale,
+        backtest=backtest_snapshot,
+        context_hash=context_hash,
     )

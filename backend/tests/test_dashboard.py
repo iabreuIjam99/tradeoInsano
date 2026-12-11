@@ -39,15 +39,16 @@ def test_run_now(client):
 
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "stub"
+    assert body["status"] == "skipped"
+    assert body["reason"] == "llm_not_configured"
     datetime.fromisoformat(body["ran_at"])
 
     events = client.get("/api/audit", headers=auth).json()
-    stub_events = [e for e in events if e["action"] == "cycle.stub"]
-    assert len(stub_events) == 1
-    assert stub_events[0]["actor"] == "owner"
-    assert stub_events[0]["detail"]["ran_at"] == body["ran_at"]
-    assert stub_events[0]["detail"]["trigger"] == "manual"
+    skipped = [e for e in events if e["action"] == "cycle.skipped"]
+    assert len(skipped) == 1
+    assert skipped[0]["actor"] == "owner"
+    assert skipped[0]["detail"]["ran_at"] == body["ran_at"]
+    assert skipped[0]["detail"]["trigger"] == "manual"
 
     summary = client.get("/api/dashboard/summary", headers=auth).json()
     assert summary["last_cycle_at"] is not None

@@ -91,7 +91,7 @@ def test_chat_http_error_does_not_leak_key():
     with pytest.raises(LLMError) as exc:
         llm.chat([{"role": "user", "content": "hi"}])
 
-    assert "LLM HTTP 401" in str(exc.value)
+    assert str(exc.value) == "LLM auth"
     assert "sk-super-secret" not in str(exc.value)
 
 
@@ -107,7 +107,7 @@ def test_chat_invalid_json():
     with pytest.raises(LLMError) as exc:
         llm.chat([{"role": "user", "content": "hi"}])
 
-    assert "Invalid LLM response" in str(exc.value)
+    assert "LLM model response" in str(exc.value)
 
 
 def test_chat_empty_choices():
@@ -122,7 +122,7 @@ def test_chat_empty_choices():
     with pytest.raises(LLMError) as exc:
         llm.chat([{"role": "user", "content": "hi"}])
 
-    assert "Invalid LLM response" in str(exc.value)
+    assert "LLM model response" in str(exc.value)
 
 
 def test_chat_network_error():
@@ -137,8 +137,43 @@ def test_chat_network_error():
     with pytest.raises(LLMError) as exc:
         llm.chat([{"role": "user", "content": "hi"}])
 
-    assert "LLM request failed" in str(exc.value)
+    assert str(exc.value) == "LLM network"
     assert "sk-secret" not in str(exc.value)
+
+
+def test_chat_timeout_is_categorized():
+    fake = FakeClient(httpx.ReadTimeout("slow"))
+    llm = LLMClient(
+        "https://api.example.com/v1",
+        "sk-secret",
+        "deepseek-chat",
+        client=fake,
+    )
+
+    with pytest.raises(LLMError) as exc:
+        llm.chat([{"role": "user", "content": "hi"}])
+
+    assert str(exc.value) == "LLM timeout"
+    assert "slow" not in str(exc.value)
+
+
+@pytest.mark.parametrize("status", [400, 429, 500, 503])
+def test_chat_provider_errors_are_sanitized(status):
+    fake = FakeClient(
+        FakeResponse(status_code=status, payload={"error": "secret body"})
+    )
+    llm = LLMClient(
+        "https://api.example.com/v1",
+        "sk-secret",
+        "deepseek-chat",
+        client=fake,
+    )
+
+    with pytest.raises(LLMError) as exc:
+        llm.chat([{"role": "user", "content": "hi"}])
+
+    assert str(exc.value) == "LLM model response"
+    assert "secret body" not in str(exc.value)
 
 
 def test_not_configured(db_session):
@@ -272,7 +307,7 @@ def test_chat_invalid_url_raises_llm_error():
     with pytest.raises(LLMError) as exc:
         llm.chat([{"role": "user", "content": "hi"}])
 
-    assert "LLM request failed" in str(exc.value)
+    assert str(exc.value) == "LLM network"
     assert "sk-secret" not in str(exc.value)
 
 
@@ -299,5 +334,5 @@ def test_invalid_payloads_raise_exact_llm_error(payload):
         llm.chat([{"role": "user", "content": "hi"}])
 
     assert type(exc.value) is LLMError
-    assert "Invalid LLM response" in str(exc.value)
+    assert "LLM model response" in str(exc.value)
 
