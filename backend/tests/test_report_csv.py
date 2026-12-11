@@ -1,0 +1,162 @@
+"""Tests for report CSV exports and the report CLI."""
+
+from __future__ import annotations
+
+import csv
+import io
+from datetime import date, datetime
+
+import pytest
+
+from app.models.paper import PaperPosition
+from app.models.report import Report
+from app.models.signal import Signal
+from app.reports import cli
+from app.reports.csv_export import export_signals_csv, export_trades_csv
+
+TRADE_HEADER = [
+    "symbol",
+    "quantity",
+    "entry_date",
+    "entry_price",
+    "stop",
+    "target",
+    "exit_date",
+    "exit_price",
+    "realized_pnl",
+    "thesis_id",
+    "signal_id",
+    "status",
+]
+SIGNAL_HEADER = [
+    "id",
+    "thesis_id",
+    "symbol",
+    "action",
+    "entry",
+    "stop",
+    "target",
+    "confidence",
+    "size_qty",
+    "risk_dollars",
+    "status",
+    "created_at",
+]
+
+
+def add_closed(
+    db,
+    symbol: str,
+    exit_date: date,
+    realized: float = 10.0,
+) -> None:
+    db.add(
+        PaperPosition(
+            symbol=symbol,
+            quantity=2.0,
+            entry_price=100.0,
+            entry_date=exit_date - (exit_date - exit_date),
+            stop=90.0,
+            target=120.0,
+            thesis_id=3,
+            signal_id=None,
+            status="closed",
+            exit_price=105.0,
+            exit_date=exit_date,
+            realized_pnl=realized,
+        )
+    )
+    db.commit()
+
+
+def test_trades_csv_headers_rows_and_range(db_session):
+    add_closed(db_session, "AAPL", date(2025, 1, 3), 10.0)
+    add_closed(db_session, "MSFT", date(2025, 1, 10), 20.0)
+
+    text = export_trades_csv(
+        db_session, start=date(2025, 1, 1), end=date(2025, 1, 5)
+    )
+    rows = list(csv.reader(io.StringIO(text)))
+
+    assert rows[0] == TRADE_HEADER
+    assert len(rows) == 2
+    row = rows[1]
+    assert row[0] == "AAPL"
+    assert row[2] == "2025-01-03"
+    assert row[6] == "2025-01-03"
+    assert row[9] == "3"
+    assert row[10] == ""
+    assert row[11] == "closed"
+    assert "2025-01-03" in text
+    assert "$" not in text
+    assert "\r" not in text
+
+
+def test_signals_csv_headers_and_values(db_session):
+    db_session.add(
+        Signal(
+            thesis_id=4,
+            symbol="AAPL",
+            action="buy",
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            confidence=0.7,
+            size_qty=2.5,
+            risk_dollars=25.0,
+            dedupe_key="AAPL:buy:2025-01-03",
+            status="created",
+            created_at=datetime(2025, 1, 3, 12, 0),
+        )
+    )
+    db_session.commit()
+
+    text = export_signals_csv(db_session)
+    rows = list(csv.reader(io.StringIO(text)))
+
+    assert rows[0] == SIGNAL_HEADER
+    assert len(rows) == 2
+    assert rows[1][1] == "4"
+    assert rows[1][2] == "AAPL"
+    assert rows[1][8] == "2.5"
+    assert rows[1][9] == "25.0"
+    assert rows[1][11].startswith("2025-01-03T12:00:00")
+    assert "$" not in text
+
+
+def test_csv_empty_has_only_header_and_newline(db_session):
+    trades = export_trades_csv(db_session)
+    signals = export_signals_csv(db_session)
+
+    assert trades == ",".join(TRADE_HEADER) + "\n"
+    assert signals == ",".join(SIGNAL_HEADER) + "\n"
+
+
+def test_cli_invalid_kind_exits_2():
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["report", "--kind", "bad"])
+
+    assert exc.value.code == 2
+
+
+class _NoCloseSession:
+    def __init__(self, session):
+        self._session = session
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    def close(self):
+        pass
+
+
+def test_cli_generates_report(db_session, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli, "SessionLocal", lambda: _NoCloseSession(db_session)
+    )
+
+    code = cli.main(["report", "--kind", "daily"])
+
+    assert code == 0
+    assert db_session.query(Report).count() == 1
+    assert "Reporte daily" in capsys.readouterr().out
