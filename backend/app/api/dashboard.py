@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.models.audit import AuditEvent
 from app.models.notification import Notification
 from app.models.user import User
@@ -100,9 +102,12 @@ def get_summary(
     alerts_today = 0
     unread_alerts = 0
     try:
-        today = datetime.now(UTC).date()
-        start = datetime.combine(today, datetime.min.time())
-        end = start + timedelta(days=1)
+        tz = ZoneInfo(settings.app_tz)
+        local_today = datetime.now(tz).date()
+        local_start = datetime.combine(local_today, time.min, tzinfo=tz)
+        local_end = local_start + timedelta(days=1)
+        start = local_start.astimezone(UTC).replace(tzinfo=None)
+        end = local_end.astimezone(UTC).replace(tzinfo=None)
         alerts_today = (
             db.query(Notification)
             .filter(

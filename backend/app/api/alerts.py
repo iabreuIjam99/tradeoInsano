@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.alerts.service import get_alert_settings, set_alert_settings
 from app.api.deps import get_current_user, get_db
 from app.models.notification import Notification
+from app.services.audit import record_audit
 
 router = APIRouter(
     prefix="/alerts",
@@ -23,6 +24,7 @@ class AlertSettingsIn(BaseModel):
     enabled: bool | None = None
     max_per_day: int | None = Field(default=None, ge=0, le=100)
     cooldown_days: int | None = Field(default=None, ge=0, le=365)
+    model_config = ConfigDict(extra="forbid")
 
 
 def _as_utc_iso(value: datetime | None) -> str | None:
@@ -109,4 +111,15 @@ def put_settings(
     db: Session = Depends(get_db),
 ) -> dict:
     values = body.model_dump(exclude_none=True)
-    return set_alert_settings(db, values)
+    if not values:
+        raise HTTPException(
+            status_code=422, detail="At least one setting is required"
+        )
+    settings = set_alert_settings(db, values)
+    record_audit(
+        db,
+        actor=h.username,
+        action="alerts.settings.updated",
+        detail=values,
+    )
+    return settings

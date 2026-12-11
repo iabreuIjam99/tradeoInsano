@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -14,6 +14,7 @@ from app.portfolio.service import (
     portfolio_snapshot,
     reset_portfolio,
 )
+from app.services.audit import record_audit
 
 router = APIRouter(
     prefix="/portfolio",
@@ -24,6 +25,13 @@ router = APIRouter(
 
 class ResetIn(BaseModel):
     initial_cash: float
+
+    @field_validator("initial_cash", mode="before")
+    @classmethod
+    def _reject_bool(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("initial_cash must be a number")
+        return value
 
 
 def _snapshot(db: Session) -> dict:
@@ -80,7 +88,13 @@ def reset(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        reset_portfolio(db, body.initial_cash)
+        account = reset_portfolio(db, body.initial_cash)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        actor=h.username,
+        action="portfolio.reset",
+        detail={"initial_cash": account.initial_cash},
+    )
     return _snapshot(db)

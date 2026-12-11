@@ -14,7 +14,7 @@ from app.models.paper import PaperPosition
 from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
-from app.portfolio.service import open_position
+from app.portfolio.service import mark_and_close, open_position
 from app.services.scheduler import run_daily_cycle
 
 TECHNICAL = {
@@ -191,12 +191,54 @@ def test_cycle_closes_stop_and_prevents_duplicate_signal(
     assert any(row["detail"].get("signal_id") for row in cycle_rows)
     assert any(row["detail"].get("error") for row in cycle_rows)
 
+    open_positions = (
+        db_session.query(PaperPosition)
+        .filter(
+            PaperPosition.symbol == "AAPL",
+            PaperPosition.status == "open",
+        )
+        .all()
+    )
+    assert open_positions
+    mark_and_close(db_session, {"AAPL": 110.0})
+    assert (
+        db_session.query(PaperPosition)
+        .filter(
+            PaperPosition.symbol == "AAPL",
+            PaperPosition.status == "open",
+        )
+        .count()
+        == 0
+    )
+
     again = run_daily_cycle(
         db_session, llm=fake, notifier=notifier
     )
     assert again["status"] == "completed"
     assert db_session.query(Signal).count() == 1
     assert db_session.query(Thesis).count() == 2
+
+
+def test_cycle_reports_positions_without_price(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    opened = open_position(
+        db_session,
+        symbol="ZZZ",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+    assert opened is not None
+
+    summary = run_daily_cycle(db_session)
+
+    assert summary["status"] == "skipped"
+    assert summary["price_errors"] == ["ZZZ"]
 
 
 def _auth(client) -> dict:

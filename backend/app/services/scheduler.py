@@ -45,12 +45,13 @@ def _sync_watchlist_safe(db: Session) -> list:
     try:
         return sync_watchlist(db)
     except Exception:  # noqa: BLE001 - sync must not abort the whole cycle
+        db.rollback()
         logger.warning("Watchlist sync failed before the daily cycle")
         return []
 
 
-def _mark_positions(db: Session) -> list:
-    """Mark and close open paper positions using the latest stored prices."""
+def _mark_positions(db: Session) -> tuple[list, list[str]]:
+    """Mark/close open positions and report symbols without a price."""
     watch_symbols = [
         row[0] for row in db.query(WatchlistItem.symbol).all()
     ]
@@ -62,9 +63,11 @@ def _mark_positions(db: Session) -> list:
     ]
     symbols = sorted(set(watch_symbols) | set(open_symbols))
     if not symbols:
-        return []
+        return [], []
     prices = latest_prices(db, symbols)
-    return mark_and_close(db, prices)
+    price_errors = [symbol for symbol in open_symbols if symbol not in prices]
+    closed = mark_and_close(db, prices)
+    return closed, price_errors
 
 
 def _analyze_symbols(
@@ -76,6 +79,7 @@ def _analyze_symbols(
     ran_at: str,
     sync_results: list,
     notifier,
+    price_errors: list[str] | None = None,
 ) -> dict:
     symbols = [
         row[0]
@@ -122,6 +126,7 @@ def _analyze_symbols(
         "symbols": results,
         "analyzed": sum(1 for item in results if item["thesis_id"] is not None),
         "errors": sum(1 for item in results if item["error"] is not None),
+        "price_errors": price_errors or [],
         "sync_errors": [
             {"symbol": item.symbol, "error": item.error}
             for item in sync_results
@@ -140,7 +145,7 @@ def run_daily_cycle(
     """Mark paper positions, sync, analyze and process up to three symbols."""
     ran_at = datetime.now(UTC).isoformat()
     sync_results = _sync_watchlist_safe(db)
-    _mark_positions(db)
+    _closed, price_errors = _mark_positions(db)
 
     owns_notifier = notifier is _UNSET
     if owns_notifier:
@@ -165,6 +170,7 @@ def run_daily_cycle(
                     "symbols": [],
                     "analyzed": 0,
                     "errors": 0,
+                    "price_errors": price_errors,
                 }
             with client as active:
                 return _analyze_symbols(
@@ -175,6 +181,7 @@ def run_daily_cycle(
                     ran_at=ran_at,
                     sync_results=sync_results,
                     notifier=notifier,
+                    price_errors=price_errors,
                 )
 
         return _analyze_symbols(
@@ -185,6 +192,7 @@ def run_daily_cycle(
             ran_at=ran_at,
             sync_results=sync_results,
             notifier=notifier,
+            price_errors=price_errors,
         )
     finally:
         if owns_notifier and notifier is not None:

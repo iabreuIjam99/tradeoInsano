@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from app.api.analysis import get_llm, get_notifier
+from app.core.config import settings
 from app.llm.client import LLMResult
 from app.models.backtest import BacktestRun
 from app.models.bar import Bar
@@ -137,12 +141,13 @@ class FakeLLM:
 class FakeNotifier:
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.closed = False
 
     def send(self, text: str) -> None:
         self.sent.append(text)
 
     def close(self) -> None:
-        pass
+        self.closed = True
 
 
 def test_requires_auth(client):
@@ -193,6 +198,17 @@ def test_portfolio_empty_reset_and_snapshot(client, db):
         headers=headers,
         json={"initial_cash": 0},
     ).status_code == 422
+    assert client.post(
+        "/api/portfolio/reset",
+        headers=headers,
+        json={"initial_cash": True},
+    ).status_code == 422
+
+    audits = client.get("/api/audit", headers=headers).json()
+    reset_event = next(
+        item for item in audits if item["action"] == "portfolio.reset"
+    )
+    assert reset_event["detail"] == {"initial_cash": 5_000.0}
 
     open_position(
         db,
@@ -332,39 +348,66 @@ def test_alerts_list_read_and_settings(client, db):
         headers=headers,
         json={"max_per_day": -1},
     ).status_code == 422
+    assert client.put(
+        "/api/alerts/settings",
+        headers=headers,
+        json={},
+    ).status_code == 422
+    assert client.put(
+        "/api/alerts/settings",
+        headers=headers,
+        json={"typo": 1},
+    ).status_code == 422
 
 
 def test_dashboard_alert_counts(client, db):
     headers = auth_headers(client)
-    now = datetime.now(UTC)
+    tz = ZoneInfo(settings.app_tz)
+    local_today = datetime.now(tz).date()
+
+    def local_utc(day_offset: int, hour: int, minute: int = 0):
+        local = datetime.combine(
+            local_today + timedelta(days=day_offset),
+            time(hour, minute),
+            tzinfo=tz,
+        )
+        return local.astimezone(UTC).replace(tzinfo=None)
+
     db.add_all(
         [
             Notification(
                 signal_id=1,
-                channel="inapp",
-                title="unread",
+                channel="telegram",
+                title="yesterday",
                 body="a",
-                dedupe_key="inapp:unread",
-                read_at=None,
-                created_at=now,
+                dedupe_key="telegram:yesterday",
+                created_at=local_utc(-1, 23, 59),
             ),
             Notification(
                 signal_id=2,
                 channel="inapp",
-                title="read",
+                title="today-unread",
                 body="b",
-                dedupe_key="inapp:read",
-                read_at=now,
-                created_at=now,
+                dedupe_key="inapp:today",
+                read_at=None,
+                created_at=local_utc(0, 12),
             ),
             Notification(
                 signal_id=3,
-                channel="telegram",
-                title="telegram",
+                channel="inapp",
+                title="today-read",
                 body="c",
-                dedupe_key="telegram:unread",
-                read_at=None,
-                created_at=now,
+                dedupe_key="inapp:today-read",
+                read_at=local_utc(0, 13),
+                created_at=local_utc(0, 13),
+            ),
+            Notification(
+                signal_id=4,
+                channel="telegram",
+                title="tomorrow",
+                body="d",
+                dedupe_key="telegram:tomorrow",
+                created_at=local_utc(1, 0, 1),
             ),
         ]
     )
@@ -372,7 +415,7 @@ def test_dashboard_alert_counts(client, db):
 
     summary = client.get("/api/dashboard/summary", headers=headers).json()
 
-    assert summary["alerts_today"] == 3
+    assert summary["alerts_today"] == 2
     assert summary["unread_alerts"] == 1
 
 
@@ -406,6 +449,48 @@ def test_analysis_processes_signal_and_notifications(client, db):
     audit = client.get("/api/audit", headers=headers).json()
     run = next(item for item in audit if item["action"] == "analysis.run")
     assert run["detail"]["signal_id"] == body["signal"]["id"]
+
+
+def test_analysis_without_notifier_only_inapp(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    backtest = add_backtest(db)
+    fake = FakeLLM()
+    client.app.dependency_overrides[get_llm] = lambda: fake
+    client.app.dependency_overrides[get_notifier] = lambda: None
+
+    response = client.post(
+        "/api/analysis/run",
+        headers=headers,
+        json={"symbol": "AAPL", "backtest_run_id": backtest.id},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["signal"] is not None
+    assert body["position"] is not None
+    assert len(body["notifications"]) == 1
+    assert body["notifications"][0]["channel"] == "inapp"
+    assert body["notifications"][0]["status"] == "sent"
+    assert not any(
+        item["channel"] == "telegram"
+        for item in body["notifications"]
+    )
+    assert db.query(Notification).count() == 1
+
+
+def test_get_notifier_closes_in_finally(db, monkeypatch):
+    fake = FakeNotifier()
+    monkeypatch.setattr(
+        "app.api.analysis.TelegramNotifier.from_settings",
+        lambda db: fake,
+    )
+
+    generator = get_notifier(db)
+    assert next(generator) is fake
+    with pytest.raises(StopIteration):
+        next(generator)
+    assert fake.closed is True
 
 
 def test_analysis_not_approved_has_no_signal(client, db):
