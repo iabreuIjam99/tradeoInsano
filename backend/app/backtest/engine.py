@@ -29,6 +29,7 @@ class BacktestConfig:
     spread_bps: float = 2.0
     slippage_bps: float = 3.0
     max_position_pct: float = 0.25
+    rebalance_threshold_pct: float = 0.01
 
 
 @dataclass
@@ -99,6 +100,12 @@ def _validate_config(config: BacktestConfig) -> float:
     if not 0 < max_pct <= 1:
         raise ValueError("max_position_pct must be in (0, 1]")
 
+    rebalance_pct = _finite_float(
+        config.rebalance_threshold_pct, "rebalance_threshold_pct"
+    )
+    if not 0 <= rebalance_pct <= 0.1:
+        raise ValueError("rebalance_threshold_pct must be in [0, 0.1]")
+
     rate = (costs[0] + costs[1] / 2 + costs[2]) / 10_000
     if not math.isfinite(rate) or rate >= 1:
         raise ValueError("combined cost rate must be finite and < 1")
@@ -159,7 +166,8 @@ def _data_hash(
         params_payload,
         f"{float(config.commission_bps)}|{float(config.spread_bps)}"
         f"|{float(config.slippage_bps)}",
-        f"{float(config.initial_cash)}|{float(config.max_position_pct)}",
+        f"{float(config.initial_cash)}|{float(config.max_position_pct)}"
+        f"|{float(config.rebalance_threshold_pct)}",
     ]
     for bar in bars:
         parts = [
@@ -199,6 +207,7 @@ def run_backtest(
     )
     trades: list[Trade] = []
     equity_curve: list[dict[str, object]] = []
+    last_target: float | None = None
 
     for index in range(len(bars) - 1):
         history = bars[: index + 1]
@@ -221,14 +230,27 @@ def run_backtest(
         target_shares = target_value / fill_price
 
         delta = target_shares - shares
-        side = "buy" if delta > 0 else "sell"
-
-        if side == "buy":
-            # Include the per-share cost when sizing so cash never goes negative.
-            affordable = cash / (fill_price * (1.0 + rate))
-            quantity = min(abs(delta), max(affordable, 0.0))
+        target_changed = (
+            last_target is None
+            or abs(target - last_target) > _RELATIVE_TOLERANCE
+        )
+        if target == 0.0 or target_changed:
+            should_trade = True
         else:
-            quantity = min(abs(delta), shares)
+            drift = abs(delta * fill_price)
+            should_trade = (
+                drift > equity_now * config.rebalance_threshold_pct
+            )
+
+        quantity = 0.0
+        side = "buy" if delta > 0 else "sell"
+        if should_trade:
+            if side == "buy":
+                # Include the per-share cost so cash never goes negative.
+                affordable = cash / (fill_price * (1.0 + rate))
+                quantity = min(abs(delta), max(affordable, 0.0))
+            else:
+                quantity = min(abs(delta), shares)
 
         if quantity > _EPSILON:
             notional = quantity * fill_price
@@ -256,6 +278,7 @@ def run_backtest(
                     cost=cost,
                 )
             )
+            last_target = target
 
         next_close = float(next_bar["close"])
         equity_curve.append(

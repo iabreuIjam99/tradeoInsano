@@ -265,6 +265,79 @@ def test_high_costs_cannot_overdraw_cash():
     assert total_cost > 0
 
 
+def test_always_long_flat_prices_trades_once():
+    bars = flat_bars([10.0] * 100)
+    config = BacktestConfig(
+        initial_cash=1_000.0,
+        max_position_pct=1.0,
+    )
+
+    result = run_backtest("TEST", bars, AlwaysLong(), config)
+
+    assert len(result.trades) == 1
+    assert result.trades[0].side == "buy"
+
+
+def test_smooth_uptrend_does_not_rebalance_daily():
+    prices = [10.0 * (1.002 ** index) for index in range(100)]
+    bars = flat_bars(prices)
+
+    result = run_backtest("TEST", bars, AlwaysLong(), zero_cost_config())
+
+    assert len(result.trades) < 10
+    for row in result.equity:
+        marked = row["cash"] + row["shares"] * row["close"]
+        assert row["equity"] == pytest.approx(marked)
+
+
+def test_target_changes_buy_sell_buy():
+    bars = flat_bars([10.0] * 4)
+
+    result = run_backtest(
+        "TEST", bars, Alternating(), zero_cost_config()
+    )
+
+    assert [trade.side for trade in result.trades] == [
+        "buy",
+        "sell",
+        "buy",
+    ]
+    assert len(result.trades) == 3
+
+
+@pytest.mark.parametrize(
+    ("next_price", "expected_trades"),
+    [(10.05, 1), (10.5, 2)],
+)
+def test_drift_below_and_above_threshold(
+    next_price: float, expected_trades: int
+):
+    bars = ohlc_bars(
+        [(10.0, 10.0), (10.0, 10.0), (next_price, next_price)]
+    )
+
+    result = run_backtest(
+        "TEST", bars, AlwaysLong(), zero_cost_config()
+    )
+
+    assert len(result.trades) == expected_trades
+    if expected_trades == 2:
+        assert result.trades[1].side == "sell"
+
+
+def test_target_zero_exits_even_below_threshold():
+    bars = flat_bars([10.0] * 3)
+    config = zero_cost_config(
+        max_position_pct=0.001,
+        rebalance_threshold_pct=0.1,
+    )
+
+    result = run_backtest("TEST", bars, Alternating(), config)
+
+    assert [trade.side for trade in result.trades] == ["buy", "sell"]
+    assert result.equity[-1]["shares"] == 0.0
+
+
 def test_sell_charges_cost_and_raises_cash():
     bars = flat_bars([10.0, 10.0, 12.0, 12.0])
     config = BacktestConfig(
@@ -358,6 +431,14 @@ def test_data_hash_includes_open_costs_and_metadata():
         "TEST", bars, AlwaysLong(), zero_cost_config(initial_cash=2_000.0)
     )
     assert cash_result.data_hash != base.data_hash
+
+    rebalance_result = run_backtest(
+        "TEST",
+        bars,
+        AlwaysLong(),
+        zero_cost_config(rebalance_threshold_pct=0.05),
+    )
+    assert rebalance_result.data_hash != base.data_hash
 
     renamed = FixedTarget(1.0, name="renamed", params={"target": 1.0})
     name_result = run_backtest("TEST", bars, renamed, base_config)
@@ -489,6 +570,8 @@ def test_rejects_invalid_prices(field: str, bad_price: float):
         ("slippage_bps", float("inf")),
         ("max_position_pct", float("nan")),
         ("max_position_pct", float("inf")),
+        ("rebalance_threshold_pct", float("nan")),
+        ("rebalance_threshold_pct", float("inf")),
     ],
 )
 def test_rejects_non_finite_config(field: str, bad_value: float):
@@ -511,6 +594,8 @@ def test_rejects_non_finite_config(field: str, bad_value: float):
         ("max_position_pct", 0.0),
         ("max_position_pct", -0.1),
         ("max_position_pct", 1.01),
+        ("rebalance_threshold_pct", -0.01),
+        ("rebalance_threshold_pct", 0.11),
         ("commission_bps", 10_000.0),
     ],
 )
