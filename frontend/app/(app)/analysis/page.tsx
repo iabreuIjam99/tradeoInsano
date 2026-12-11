@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import { api } from "@/lib/api";
+import Link from "next/link";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import { Field } from "@/components/field";
@@ -24,7 +25,6 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import Link from "next/link";
 
 /* ------------------------------------------------------------------ */
 /* Tipos de la API                                                     */
@@ -67,6 +67,30 @@ interface BacktestSnapshot {
   folds?: number | null;
 }
 
+interface AnalysisSignal {
+  id: number;
+  symbol: string;
+  action: string;
+  entry: number;
+  size_qty: number;
+  status: string;
+}
+
+interface AnalysisPosition {
+  id: number;
+  symbol: string;
+  quantity: number;
+  entry_price: number;
+  status: string;
+}
+
+interface AnalysisNotification {
+  id: number;
+  channel: string;
+  status: string;
+  title: string;
+}
+
 interface Thesis {
   id: number;
   symbol: string;
@@ -91,6 +115,9 @@ interface Thesis {
   context_hash: string | null;
   backtest_run_id: number | null;
   backtest: BacktestSnapshot | null;
+  signal: AnalysisSignal | null;
+  position: AnalysisPosition | null;
+  notifications: AnalysisNotification[];
 }
 
 interface ThesisSummary {
@@ -203,6 +230,10 @@ const PRICE_FORMAT = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
+const QTY_FORMAT = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 4,
+});
+
 const TOKEN_FORMAT = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,
 });
@@ -270,6 +301,13 @@ function fmtNum(value: number | null | undefined, digits = 2): string {
     return "—";
   }
   return value.toFixed(digits);
+}
+
+function fmtQty(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return QTY_FORMAT.format(value);
 }
 
 function fmtMoney(value: number | null | undefined): string {
@@ -421,6 +459,54 @@ function normalizeUsage(value: unknown): Usage {
   };
 }
 
+function normalizeSignal(value: unknown): AnalysisSignal | null {
+  if (!isRecord(value)) return null;
+  const id = toNumber(value.id);
+  const entry = toNumber(value.entry);
+  const sizeQty = toNumber(value.size_qty);
+  if (id === null || entry === null || sizeQty === null) return null;
+  return {
+    id,
+    symbol: typeof value.symbol === "string" ? value.symbol : "",
+    action: typeof value.action === "string" ? value.action : "buy",
+    entry,
+    size_qty: sizeQty,
+    status: typeof value.status === "string" ? value.status : "",
+  };
+}
+
+function normalizePosition(value: unknown): AnalysisPosition | null {
+  if (!isRecord(value)) return null;
+  const id = toNumber(value.id);
+  const quantity = toNumber(value.quantity);
+  const entryPrice = toNumber(value.entry_price);
+  if (id === null || quantity === null || entryPrice === null) return null;
+  return {
+    id,
+    symbol: typeof value.symbol === "string" ? value.symbol : "",
+    quantity,
+    entry_price: entryPrice,
+    status: typeof value.status === "string" ? value.status : "",
+  };
+}
+
+function normalizeNotifications(value: unknown): AnalysisNotification[] {
+  if (!Array.isArray(value)) return [];
+  const rows: AnalysisNotification[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const id = toNumber(item.id);
+    if (id === null || typeof item.channel !== "string") continue;
+    rows.push({
+      id,
+      channel: item.channel,
+      status: typeof item.status === "string" ? item.status : "",
+      title: typeof item.title === "string" ? item.title : "",
+    });
+  }
+  return rows;
+}
+
 function normalizeThesis(value: unknown): Thesis | null {
   if (!isRecord(value)) return null;
   const id = toNumber(value.id);
@@ -453,6 +539,9 @@ function normalizeThesis(value: unknown): Thesis | null {
       typeof value.context_hash === "string" ? value.context_hash : null,
     backtest_run_id: toNumber(value.backtest_run_id),
     backtest: normalizeBacktest(value.backtest),
+    signal: normalizeSignal(value.signal),
+    position: normalizePosition(value.position),
+    notifications: normalizeNotifications(value.notifications),
   };
 }
 
@@ -901,7 +990,11 @@ export default function AnalysisPage() {
   const [thesesWarning, setThesesWarning] = useState<UiError | null>(null);
 
   const [error, setError] = useState<UiError | null>(null);
-  const [notice, setNotice] = useState("");
+  const [runBanner, setRunBanner] = useState<{
+    message: string;
+    alert: string | null;
+    hasSignal: boolean;
+  } | null>(null);
 
   const thesesRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
@@ -987,7 +1080,7 @@ export default function AnalysisPage() {
     setRunning(true);
     setLoadingThesisId(null);
     setError(null);
-    setNotice("");
+    setRunBanner(null);
     try {
       const result = await api<Thesis>("/api/analysis/run", {
         method: "POST",
@@ -1006,7 +1099,38 @@ export default function AnalysisPage() {
       setRunning(false);
       setDetail(thesis);
       setSymbol(thesis.symbol);
-      setNotice(`Tesis #${thesis.id} generada para ${thesis.symbol}.`);
+      const signal = thesis.signal;
+      const channelLabels = Array.from(
+        new Set(
+          thesis.notifications.map((item) =>
+            item.channel === "inapp"
+              ? "in-app"
+              : item.channel === "telegram"
+                ? "Telegram"
+                : item.channel,
+          ),
+        ),
+      );
+      setRunBanner({
+        message: signal
+          ? `Señal simulada creada: compra ${fmtQty(
+              signal.size_qty,
+            )} uds a ${fmtMoney(signal.entry)}; ${
+              thesis.position
+                ? "posición paper abierta"
+                : "sin posición abierta"
+            }.`
+          : "Sin señal nueva (gate/anti-spam/posición).",
+        alert:
+          thesis.notifications.length > 0
+            ? `Alerta enviada (${
+                channelLabels.length > 0
+                  ? channelLabels.join(" / ")
+                  : "in-app/Telegram"
+              }).`
+            : null,
+        hasSignal: signal !== null,
+      });
       void loadTheses(true);
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
@@ -1020,7 +1144,7 @@ export default function AnalysisPage() {
     const requestId = ++detailRequestRef.current;
     setLoadingThesisId(id);
     setError(null);
-    setNotice("");
+    setRunBanner(null);
     try {
       const result = await api<Thesis>(`/api/analysis/theses/${id}`);
       if (detailRequestRef.current !== requestId) return;
@@ -1122,12 +1246,27 @@ export default function AnalysisPage() {
           )}
         </div>
       )}
-      {notice && (
+      {runBanner && (
         <div
-          className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
+          className={`rounded-lg border p-3 text-sm ${
+            runBanner.hasSignal
+              ? "border-green-500/30 bg-green-500/10 text-green-300"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+          }`}
           role="status"
         >
-          {notice}
+          <p>{runBanner.message}</p>
+          {runBanner.alert && (
+            <p className="mt-1 text-xs opacity-90">{runBanner.alert}</p>
+          )}
+          {runBanner.hasSignal && (
+            <Link
+              href="/portfolio"
+              className="mt-2 inline-block text-sm font-medium underline underline-offset-2 hover:text-tradeo-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+            >
+              Ver portafolio
+            </Link>
+          )}
         </div>
       )}
 

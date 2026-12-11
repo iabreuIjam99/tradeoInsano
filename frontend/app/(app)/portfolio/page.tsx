@@ -31,7 +31,10 @@ interface Position {
   symbol: string;
   quantity: number;
   entry_price: number;
-  current_price: number;
+  current_price: number | null;
+  price_available: boolean;
+  price_as_of: string | null;
+  stale: boolean;
   market_value: number;
   unrealized_pnl: number;
   stop: number;
@@ -145,6 +148,9 @@ function normalizePosition(value: unknown): Position | null {
     quantity,
     entry_price,
     current_price,
+    price_available,
+    price_as_of,
+    stale,
     market_value,
     unrealized_pnl,
     stop,
@@ -156,7 +162,6 @@ function normalizePosition(value: unknown): Position | null {
   if (
     !isFiniteNumber(quantity) ||
     !isFiniteNumber(entry_price) ||
-    !isFiniteNumber(current_price) ||
     !isFiniteNumber(market_value) ||
     !isFiniteNumber(unrealized_pnl) ||
     !isFiniteNumber(stop) ||
@@ -164,6 +169,12 @@ function normalizePosition(value: unknown): Position | null {
   ) {
     return null;
   }
+  if (current_price !== null && !isFiniteNumber(current_price)) return null;
+  if (typeof price_available !== "boolean") return null;
+  if (typeof stale !== "boolean") return null;
+  if (price_as_of !== null && typeof price_as_of !== "string") return null;
+  if (price_available && current_price === null) return null;
+  if (!price_available && current_price !== null) return null;
   if (thesis_id !== null && !isFiniteNumber(thesis_id)) return null;
   if (typeof status !== "string") return null;
   return {
@@ -171,6 +182,9 @@ function normalizePosition(value: unknown): Position | null {
     quantity,
     entry_price,
     current_price,
+    price_available,
+    price_as_of,
+    stale,
     market_value,
     unrealized_pnl,
     stop,
@@ -530,18 +544,44 @@ export default function PortfolioPage() {
                         <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
                           {fmtMoney(position.entry_price)}
                         </td>
-                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
-                          {fmtMoney(position.current_price)}
+                        <td className="px-4 py-2 text-right tabular-nums">
+                          <div
+                            className={
+                              position.price_available &&
+                              position.current_price !== null
+                                ? "text-tradeo-text"
+                                : "text-tradeo-muted"
+                            }
+                          >
+                            {position.price_available &&
+                            position.current_price !== null
+                              ? fmtMoney(position.current_price)
+                              : "Sin precio"}
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-tradeo-muted">
+                            <span>{position.price_as_of ?? "—"}</span>
+                            {position.stale && (
+                              <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-semibold text-amber-400">
+                                STALE
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
                           {fmtMoney(position.market_value)}
                         </td>
                         <td
-                          className={`px-4 py-2 text-right tabular-nums ${toneClass(
-                            position.unrealized_pnl,
-                          )}`}
+                          className={`px-4 py-2 text-right tabular-nums ${
+                            position.price_available &&
+                            position.current_price !== null
+                              ? toneClass(position.unrealized_pnl)
+                              : "text-tradeo-muted"
+                          }`}
                         >
-                          {fmtMoney(position.unrealized_pnl)}
+                          {position.price_available &&
+                          position.current_price !== null
+                            ? fmtMoney(position.unrealized_pnl)
+                            : "—"}
                         </td>
                         <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
                           {fmtMoney(position.stop)}
