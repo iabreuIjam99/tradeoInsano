@@ -10,8 +10,20 @@ from app.services.secrets_store import SecretsStore
 
 
 class FakeResponse:
-    def __init__(self, status_code: int = 200) -> None:
+    def __init__(
+        self,
+        status_code: int = 200,
+        payload: object = None,
+        json_error: Exception | None = None,
+    ) -> None:
         self.status_code = status_code
+        self.payload = payload if payload is not None else {"ok": True}
+        self.json_error = json_error
+
+    def json(self):
+        if self.json_error is not None:
+            raise self.json_error
+        return self.payload
 
 
 class FakeClient:
@@ -20,8 +32,10 @@ class FakeClient:
         self.calls: list[dict] = []
         self.closed = False
 
-    def post(self, url, json=None):
-        self.calls.append({"url": url, "json": json})
+    def post(self, url, json=None, timeout=None):
+        self.calls.append(
+            {"url": url, "json": json, "timeout": timeout}
+        )
         if isinstance(self.response, Exception):
             raise self.response
         return self.response
@@ -44,6 +58,7 @@ def test_telegram_send_success():
         "https://api.telegram.org/botsecret-token/sendMessage"
     )
     assert call["json"] == {"chat_id": "12345", "text": "hola"}
+    assert call["timeout"] == 10.0
 
 
 def test_telegram_http_failure_does_not_leak_token():
@@ -70,6 +85,46 @@ def test_telegram_network_failure_does_not_leak_token():
 
     assert "Telegram request failed" in str(exc.value)
     assert "secret-token" not in str(exc.value)
+
+
+def test_telegram_ok_false_raises_without_body():
+    fake = FakeClient(
+        FakeResponse(200, {"ok": False, "description": "secret-token"})
+    )
+    notifier = TelegramNotifier(
+        "secret-token", "12345", client=fake
+    )
+
+    with pytest.raises(TelegramError) as exc:
+        notifier.send("hola")
+
+    assert "Telegram request failed" in str(exc.value)
+    assert "secret-token" not in str(exc.value)
+    assert "description" not in str(exc.value)
+
+
+def test_telegram_invalid_json_raises_without_token():
+    fake = FakeClient(FakeResponse(json_error=ValueError("bad")))
+    notifier = TelegramNotifier(
+        "secret-token", "12345", client=fake
+    )
+
+    with pytest.raises(TelegramError) as exc:
+        notifier.send("hola")
+
+    assert "Telegram request failed" in str(exc.value)
+    assert "secret-token" not in str(exc.value)
+
+
+def test_telegram_custom_timeout_is_sent_with_request():
+    fake = FakeClient(FakeResponse(200))
+    notifier = TelegramNotifier(
+        "token", "42", timeout=2.5, client=fake
+    )
+
+    notifier.send("hola")
+
+    assert fake.calls[0]["timeout"] == 2.5
 
 
 def test_telegram_from_settings_none_without_config(db_session):

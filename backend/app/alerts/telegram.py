@@ -39,16 +39,31 @@ class TelegramNotifier:
         return cls(token=token, chat_id=chat_id)
 
     def send(self, text: str) -> None:
+        """POST the message and validate Telegram's JSON ``ok`` flag.
+
+        Failures are always reported as ``TelegramError`` with a fixed message;
+        neither the token, request URL nor response body is included.
+        """
         url = (
             f"https://api.telegram.org/bot{self.token}/sendMessage"
         )
         payload = {"chat_id": self.chat_id, "text": text}
         try:
-            response = self._client.post(url, json=payload)
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
-            raise TelegramError("Telegram request failed") from exc
+            response = self._client.post(
+                url, json=payload, timeout=self.timeout
+            )
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+            raise TelegramError("Telegram request failed") from None
         if response.status_code != 200:
-            raise TelegramError(f"Telegram HTTP {response.status_code}")
+            raise TelegramError(
+                f"Telegram HTTP {response.status_code}"
+            ) from None
+        try:
+            data = response.json()
+        except (TypeError, ValueError, AttributeError):
+            raise TelegramError("Telegram request failed") from None
+        if not isinstance(data, dict) or data.get("ok") is not True:
+            raise TelegramError("Telegram request failed") from None
 
     def close(self) -> None:
         if self._owns_client:

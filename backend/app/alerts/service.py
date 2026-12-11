@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import math
+import threading
 from datetime import date
+from functools import wraps
 
 from sqlalchemy.exc import IntegrityError
 
-from app.alerts.telegram import TelegramError
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
@@ -18,11 +21,39 @@ from app.portfolio.service import (
 )
 from app.services.secrets_store import SecretsStore
 
+logger = logging.getLogger(__name__)
+
 _ALERT_DEFAULTS = {
     "enabled": True,
     "max_per_day": 3,
     "cooldown_days": 3,
 }
+
+# Anti-spam and outbox are separate critical sections from the portfolio lock.
+_SIGNAL_LOCK = threading.Lock()
+_NOTIFY_LOCK = threading.Lock()
+
+
+def _with_lock(lock: threading.Lock):
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            with lock:
+                return func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if math.isfinite(numeric) else None
 
 
 def _as_int(value: object, default: int) -> int:
@@ -112,15 +143,41 @@ def _signal_day(signal: Signal) -> date | None:
         return signal.created_at.date()
 
 
+@_with_lock(_SIGNAL_LOCK)
 def create_signal(
     db, thesis, *, today: date | None = None
 ) -> Signal | None:
     if thesis.action != "buy" or thesis.gate_status != "approved":
         return None
 
+    entry = _finite_number(thesis.entry)
+    stop = _finite_number(thesis.stop)
+    target = _finite_number(thesis.target)
+    confidence = _finite_number(thesis.confidence)
+    if (
+        entry is None
+        or stop is None
+        or target is None
+        or confidence is None
+        or entry <= stop
+    ):
+        return None
+
     settings = get_alert_settings(db)
     day = today or date.today()
     symbol = str(thesis.symbol).strip().upper()
+
+    open_position_exists = (
+        db.query(PaperPosition)
+        .filter(
+            PaperPosition.symbol == symbol,
+            PaperPosition.status == "open",
+        )
+        .first()
+    )
+    if open_position_exists is not None:
+        return None
+
     dedupe_key = f"{symbol}:buy:{day.isoformat()}"
 
     if (
@@ -169,8 +226,8 @@ def create_signal(
     quantity, risk_dollars = suggest_size(
         equity,
         account.cash,
-        float(thesis.entry),
-        float(thesis.stop),
+        entry,
+        stop,
         risk_pct=portfolio["risk_per_trade_pct"],
         max_position_pct=portfolio["max_position_pct"],
         max_positions=portfolio["max_positions"],
@@ -183,10 +240,10 @@ def create_signal(
         thesis_id=thesis.id,
         symbol=symbol,
         action="buy",
-        entry=float(thesis.entry),
-        stop=float(thesis.stop),
-        target=float(thesis.target),
-        confidence=float(thesis.confidence),
+        entry=entry,
+        stop=stop,
+        target=target,
+        confidence=confidence,
         size_qty=quantity,
         risk_dollars=risk_dollars,
         dedupe_key=dedupe_key,
@@ -206,12 +263,14 @@ def _telegram_message(signal: Signal, thesis) -> str:
     short = str(thesis.thesis_text or "").strip()
     if len(short) > 180:
         short = short[:177] + "..."
+    action_label = "compra" if signal.action == "buy" else signal.action
+    effective_risk = signal.size_qty * (signal.entry - signal.stop)
     return (
-        f"SIMULADO · {signal.symbol} {signal.action}\n"
+        f"SIMULADO · {signal.symbol} {action_label}\n"
         f"entrada {signal.entry:.2f} | stop {signal.stop:.2f} | "
         f"objetivo {signal.target:.2f}\n"
         f"confianza {signal.confidence:.2f} | "
-        f"riesgo ${signal.risk_dollars:.2f}\n"
+        f"riesgo ${effective_risk:.2f}\n"
         f"tesis: {short}"
     )
 
@@ -225,6 +284,7 @@ def _notification_exists(db, dedupe_key: str) -> bool:
     )
 
 
+@_with_lock(_NOTIFY_LOCK)
 def notify_signal(
     db, signal: Signal, thesis, notifier=None
 ) -> list[Notification]:
@@ -233,10 +293,12 @@ def notify_signal(
         return []
 
     message = _telegram_message(signal, thesis)
-    title = f"Señal {signal.symbol} {signal.action}"
-    created: list[Notification] = []
+    action_label = "compra" if signal.action == "buy" else signal.action
+    title = f"Señal {signal.symbol} {action_label}"
+    pending: list[Notification] = []
 
     inapp_key = f"inapp:{signal.dedupe_key}"
+    inapp: Notification | None = None
     if not _notification_exists(db, inapp_key):
         inapp = Notification(
             signal_id=signal.id,
@@ -245,19 +307,15 @@ def notify_signal(
             body=message,
             priority="high",
             dedupe_key=inapp_key,
-            status="sent",
+            status="pending",
         )
         db.add(inapp)
-        created.append(inapp)
+        pending.append(inapp)
 
+    telegram: Notification | None = None
     if notifier is not None:
         telegram_key = f"telegram:{signal.dedupe_key}"
         if not _notification_exists(db, telegram_key):
-            status = "sent"
-            try:
-                notifier.send(message)
-            except TelegramError:
-                status = "failed"
             telegram = Notification(
                 signal_id=signal.id,
                 channel="telegram",
@@ -265,21 +323,33 @@ def notify_signal(
                 body=message,
                 priority="high",
                 dedupe_key=telegram_key,
-                status=status,
+                status="pending",
             )
             db.add(telegram)
-            created.append(telegram)
+            pending.append(telegram)
 
-    if not created:
+    if not pending:
         return []
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         return []
-    for notification in created:
+
+    if inapp is not None:
+        inapp.status = "sent"
+    if telegram is not None:
+        try:
+            notifier.send(message)
+        except Exception:
+            logger.warning("Telegram notification failed")
+            telegram.status = "failed"
+        else:
+            telegram.status = "sent"
+    db.commit()
+    for notification in pending:
         db.refresh(notification)
-    return created
+    return pending
 
 
 def process_thesis(
@@ -307,6 +377,15 @@ def process_thesis(
         thesis_id=thesis.id,
         signal_id=signal.id,
     )
+    if position is None:
+        signal.status = "skipped"
+        db.commit()
+        db.refresh(signal)
+        return {
+            "signal": signal,
+            "position": None,
+            "notifications": [],
+        }
     notifications = notify_signal(
         db, signal, thesis, notifier=notifier
     )
