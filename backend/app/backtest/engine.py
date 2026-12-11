@@ -16,6 +16,8 @@ from datetime import date
 from typing import Protocol
 
 _EPSILON = 1e-9
+_COST_FIELDS = ("commission_bps", "spread_bps", "slippage_bps")
+_PRICE_KEYS = ("open", "close", "high", "low")
 
 
 @dataclass
@@ -52,37 +54,111 @@ class Strategy(Protocol):
     def target_exposure(self, history: list[dict]) -> float: ...
 
 
-def _validate_inputs(bars: list[dict], config: BacktestConfig) -> None:
+def _clamp_non_negative(value: float, label: str) -> float:
+    """Remove float noise at zero without ever inventing cash or shares."""
+    if value >= 0.0:
+        return value
+    if value >= -_EPSILON:
+        return 0.0
+    raise ValueError(f"{label} became negative beyond tolerance: {value}")
+
+
+def _finite_float(value: object, label: str) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{label} must be finite")
+    return numeric
+
+
+def _validate_config(config: BacktestConfig) -> float:
+    cash = _finite_float(config.initial_cash, "initial_cash")
+    if cash <= 0:
+        raise ValueError("initial_cash must be > 0")
+
+    costs: list[float] = []
+    for field_name in _COST_FIELDS:
+        cost = _finite_float(getattr(config, field_name), field_name)
+        if cost < 0:
+            raise ValueError(f"{field_name} must be non-negative")
+        costs.append(cost)
+
+    max_pct = _finite_float(config.max_position_pct, "max_position_pct")
+    if not 0 < max_pct <= 1:
+        raise ValueError("max_position_pct must be in (0, 1]")
+
+    rate = (costs[0] + costs[1] / 2 + costs[2]) / 10_000
+    if not math.isfinite(rate) or rate >= 1:
+        raise ValueError("combined cost rate must be finite and < 1")
+    return rate
+
+
+def _validate_bars(bars: list[dict]) -> None:
     if len(bars) < 2:
         raise ValueError("run_backtest requires at least 2 bars")
-    if config.initial_cash < 0:
-        raise ValueError("initial_cash must be non-negative")
-    for field_name in ("commission_bps", "spread_bps", "slippage_bps"):
-        if getattr(config, field_name) < 0:
-            raise ValueError(f"{field_name} must be non-negative")
-    if config.max_position_pct < 0:
-        raise ValueError("max_position_pct must be non-negative")
-    required = ("date", "open", "close")
+
+    previous_date: object | None = None
     for index, bar in enumerate(bars):
-        missing = [key for key in required if key not in bar]
-        if missing:
-            raise ValueError(f"bar {index} is missing keys: {', '.join(missing)}")
-        if float(bar["open"]) <= 0 or float(bar["close"]) <= 0:
-            raise ValueError(f"bar {index} has a non-positive price")
+        if "date" not in bar:
+            raise ValueError(f"bar {index} is missing 'date'")
+        for key in ("open", "close"):
+            if key not in bar:
+                raise ValueError(f"bar {index} is missing '{key}'")
+
+        for key in _PRICE_KEYS:
+            if key in bar:
+                price = _finite_float(bar[key], f"bar {index} {key}")
+                if price <= 0:
+                    raise ValueError(f"bar {index} {key} must be > 0")
+        if "volume" in bar:
+            volume = _finite_float(bar["volume"], f"bar {index} volume")
+            if volume < 0:
+                raise ValueError(f"bar {index} volume must be non-negative")
+
+        current_date = bar["date"]
+        if previous_date is not None:
+            try:
+                if current_date <= previous_date:
+                    raise ValueError("bar dates must be strictly ascending")
+            except TypeError as exc:
+                raise ValueError("bar dates must be comparable") from exc
+        previous_date = current_date
+
+
+def _validate_inputs(bars: list[dict], config: BacktestConfig) -> float:
+    rate = _validate_config(config)
+    _validate_bars(bars)
+    return rate
 
 
 def _data_hash(
-    symbol: str, bars: list[dict], strategy: Strategy, config: BacktestConfig
+    symbol: str,
+    bars: list[dict],
+    strategy_name: str,
+    params: dict[str, object],
+    config: BacktestConfig,
 ) -> str:
-    params = json.dumps(dict(strategy.params), sort_keys=True, default=str)
+    params_payload = json.dumps(params, sort_keys=True, default=str)
     lines = [
         symbol,
-        strategy.name,
-        params,
-        f"{config.commission_bps}|{config.spread_bps}|{config.slippage_bps}",
-        f"{config.initial_cash}|{config.max_position_pct}",
+        strategy_name,
+        params_payload,
+        f"{float(config.commission_bps)}|{float(config.spread_bps)}"
+        f"|{float(config.slippage_bps)}",
+        f"{float(config.initial_cash)}|{float(config.max_position_pct)}",
     ]
-    lines.extend(f"{bar['date']}|{float(bar['close']):.6f}" for bar in bars)
+    for bar in bars:
+        parts = [
+            str(bar["date"]),
+            f"{float(bar['open']):.6f}",
+            f"{float(bar['close']):.6f}",
+        ]
+        for key in ("high", "low", "volume"):
+            if key in bar:
+                parts.append(f"{float(bar[key]):.6f}")
+        lines.append("|".join(parts))
     digest = hashlib.sha256("\n".join(lines).encode("utf-8"))
     return digest.hexdigest()
 
@@ -94,19 +170,28 @@ def run_backtest(
     config: BacktestConfig = BacktestConfig(),
 ) -> BacktestResult:
     """Run an event-driven backtest over ``bars`` (ascending) for ``symbol``."""
-    _validate_inputs(bars, config)
+    rate = _validate_inputs(bars, config)
 
     cash = float(config.initial_cash)
     shares = 0.0
-    rate = (
-        config.commission_bps + config.spread_bps / 2 + config.slippage_bps
-    ) / 10_000
+    # Snapshot metadata before the loop so a stateful strategy cannot rewrite
+    # the reproducibility hash mid-run.
+    strategy_name = str(strategy.name)
+    params_snapshot = dict(strategy.params)
+    data_hash = _data_hash(
+        symbol, bars, strategy_name, params_snapshot, config
+    )
     trades: list[Trade] = []
     equity_curve: list[dict[str, object]] = []
 
     for index in range(len(bars) - 1):
         history = bars[: index + 1]
-        raw_target = float(strategy.target_exposure(history))
+        try:
+            raw_target = float(strategy.target_exposure(history))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "target_exposure must return a finite number"
+            ) from exc
         if not math.isfinite(raw_target):
             raise ValueError("target_exposure must return a finite number")
         target = min(max(raw_target, 0.0), 1.0)
@@ -138,8 +223,8 @@ def run_backtest(
             else:
                 cash += notional - cost
                 shares -= quantity
-            cash = max(cash, 0.0)
-            shares = max(shares, 0.0)
+            cash = _clamp_non_negative(cash, "cash")
+            shares = _clamp_non_negative(shares, "shares")
             trades.append(
                 Trade(
                     date=next_bar["date"],
@@ -164,7 +249,7 @@ def run_backtest(
     return BacktestResult(
         equity=equity_curve,
         trades=trades,
-        data_hash=_data_hash(symbol, bars, strategy, config),
-        strategy=strategy.name,
-        params=dict(strategy.params),
+        data_hash=data_hash,
+        strategy=strategy_name,
+        params=dict(params_snapshot),
     )
