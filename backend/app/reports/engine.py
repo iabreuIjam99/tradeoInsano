@@ -73,6 +73,7 @@ def _count_between(db, model, start: date, end: date) -> int:
 
 
 def _top_positions(db) -> list[dict]:
+    """Top open positions using current latest prices (not end-snapshot state)."""
     rows = (
         db.query(PaperPosition)
         .filter(PaperPosition.status == "open")
@@ -124,9 +125,11 @@ def _body(summary: dict, spy_reason: str | None) -> str:
             f"SPY: no disponible ({spy_reason or 'sin datos suficientes'})"
         )
     else:
+        alpha_text = (
+            f"{alpha * 100:.2f}%" if alpha is not None else "—"
+        )
         lines.append(
-            f"SPY: {spy * 100:.2f}% | "
-            f"Alpha: {(alpha or 0.0) * 100:.2f}%"
+            f"SPY: {spy * 100:.2f}% | Alpha: {alpha_text}"
         )
     win_text = f"{win * 100:.2f}%" if win is not None else "n/d"
     lines.append(
@@ -194,7 +197,24 @@ def _notify_report(db, report: Report, notifier) -> None:
             rows.append(telegram)
 
     if rows:
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Another process inserted the same channel row first.
+            db.rollback()
+
+
+def _dispatch_report(db, report: Report, notifier) -> None:
+    own_notifier = False
+    active = notifier
+    if active is None:
+        active = TelegramNotifier.from_settings(db)
+        own_notifier = True
+    try:
+        _notify_report(db, report, active)
+    finally:
+        if own_notifier and active is not None:
+            active.close()
 
 
 def report_to_dict(report: Report) -> dict:
@@ -236,6 +256,8 @@ def generate_report(
         .first()
     )
     if existing is not None:
+        if send:
+            _dispatch_report(db, existing, notifier)
         return existing
 
     account = get_account(db)
@@ -254,7 +276,9 @@ def generate_report(
         else account.initial_cash
     )
     cash = (
-        end_snapshot.cash if end_snapshot is not None else account.cash
+        end_snapshot.cash
+        if end_snapshot is not None
+        else account.initial_cash
     )
     return_pct = (
         (equity_end / equity_start - 1.0)
@@ -263,10 +287,9 @@ def generate_report(
     )
     pnl = equity_end - equity_start
 
-    spy_start_day = (
-        start - timedelta(days=1) if start == end else start
+    spy_start = _close_on_or_before(
+        db, "SPY", start - timedelta(days=1)
     )
-    spy_start = _close_on_or_before(db, "SPY", spy_start_day)
     spy_end = _close_on_or_before(db, "SPY", end)
     spy_reason = None
     if spy_start is None or spy_end is None:
@@ -339,22 +362,16 @@ def generate_report(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return (
+        existing = (
             db.query(Report)
             .filter(Report.kind == kind, Report.period_end == end)
             .one()
         )
+        if send:
+            _dispatch_report(db, existing, notifier)
+        return existing
     db.refresh(report)
 
     if send:
-        own_notifier = False
-        active = notifier
-        if active is None:
-            active = TelegramNotifier.from_settings(db)
-            own_notifier = True
-        try:
-            _notify_report(db, report, active)
-        finally:
-            if own_notifier and active is not None:
-                active.close()
+        _dispatch_report(db, report, notifier)
     return report

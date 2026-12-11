@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+from sqlalchemy.exc import IntegrityError
+
 from app.core.timeutils import today_local
 from app.models.equity_snapshot import EquitySnapshot
 from app.models.paper import PaperPosition
@@ -33,6 +35,8 @@ def snapshot_equity(
     """
     today = today_local()
     target = as_of or today
+    if target > today:
+        target = today
 
     if target >= today:
         marked = (
@@ -52,7 +56,16 @@ def snapshot_equity(
         row.cash = float(snapshot["cash"])
         row.equity = float(snapshot["equity"])
         row.pnl_total = float(snapshot["pnl_total"])
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            row = (
+                db.query(EquitySnapshot)
+                .filter(EquitySnapshot.date == today)
+                .one()
+            )
+            return row
         db.refresh(row)
         return row
 

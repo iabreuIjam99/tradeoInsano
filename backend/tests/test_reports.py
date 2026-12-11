@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.alerts.telegram import TelegramError
+from app.core.config import settings
 from app.core.timeutils import today_local
 from app.models.bar import Bar
 from app.models.equity_snapshot import EquitySnapshot
@@ -235,6 +237,22 @@ def test_weekly_report_period_trades_and_counts(client, db_session):
     assert summary["alerts"] == 1
 
 
+def test_weekly_spy_uses_previous_close_for_alignment(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 7)
+    add_snapshot(db_session, start - timedelta(days=1), 10_000.0)
+    add_snapshot(db_session, end, 10_500.0)
+    add_bar(db_session, "SPY", start - timedelta(days=1), 100.0)
+    add_bar(db_session, "SPY", start, 101.0)
+    add_bar(db_session, "SPY", end, 105.0)
+
+    report = generate_report(db_session, "weekly", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["spy_return_pct"] == pytest.approx(0.05)
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+
+
 def test_report_without_spy(client, db_session):
     start = date(2025, 1, 1)
     end = date(2025, 1, 2)
@@ -248,6 +266,117 @@ def test_report_without_spy(client, db_session):
     assert summary["alpha_pct"] is None
     assert "SPY" in report.body_text
     assert "no disponible" in report.body_text
+
+
+def test_report_existing_send_true_notifies_once(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, start, 10_000.0)
+    add_snapshot(db_session, end, 10_100.0)
+    report = generate_report(db_session, "daily", as_of=end)
+    notifier = FakeNotifier()
+
+    same = generate_report(
+        db_session, "daily", as_of=end, send=True, notifier=notifier
+    )
+    again = generate_report(
+        db_session, "daily", as_of=end, send=True, notifier=notifier
+    )
+
+    assert same.id == report.id == again.id
+    rows = (
+        db_session.query(Notification)
+        .filter(Notification.dedupe_key.like("report:%"))
+        .all()
+    )
+    assert {row.channel for row in rows} == {"inapp", "telegram"}
+    assert len(rows) == 2
+    assert len(notifier.sent) == 1
+
+
+def test_snapshot_past_missing_uses_nearest_and_future_clamps(
+    client, db_session
+):
+    today = today_local()
+    past = date(2025, 1, 1)
+    add_snapshot(db_session, past, 9_000.0)
+
+    nearest = snapshot_equity(
+        db_session, as_of=past + timedelta(days=5)
+    )
+    future = snapshot_equity(
+        db_session, as_of=today + timedelta(days=10)
+    )
+
+    assert nearest is not None
+    assert nearest.date == past
+    assert future is not None
+    assert future.date == today
+
+
+def test_body_uses_dash_when_alpha_is_none(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, start, 0.0)
+    add_snapshot(db_session, end, 100.0)
+    add_bar(db_session, "SPY", start, 100.0)
+    add_bar(db_session, "SPY", end, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+
+    assert "Alpha: —" in report.body_text
+
+
+def test_report_counts_include_range_boundaries(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 7)
+    add_snapshot(db_session, start - timedelta(days=1), 10_000.0)
+    add_snapshot(db_session, end, 10_000.0)
+    tz = ZoneInfo(settings.app_tz)
+
+    def local_at(day: date):
+        return (
+            datetime.combine(day, time(12), tzinfo=tz)
+            .astimezone(UTC)
+            .replace(tzinfo=None)
+        )
+
+    db_session.add(
+        Signal(
+            thesis_id=1,
+            symbol="A",
+            action="buy",
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            confidence=0.7,
+            size_qty=1.0,
+            risk_dollars=10.0,
+            dedupe_key="A:buy:start",
+            created_at=local_at(start),
+        )
+    )
+    db_session.add(
+        Signal(
+            thesis_id=2,
+            symbol="B",
+            action="buy",
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            confidence=0.7,
+            size_qty=1.0,
+            risk_dollars=10.0,
+            dedupe_key="B:buy:after",
+            created_at=local_at(end + timedelta(days=1)),
+        )
+    )
+    db_session.commit()
+
+    report = generate_report(db_session, "weekly", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["signals"] == 1
 
 
 def test_report_idempotent_same_day(client, db_session):
