@@ -11,6 +11,7 @@ import {
   BarChart3,
   Bell,
   FileText,
+  FlaskConical,
 } from "lucide-react";
 
 type NavItem = {
@@ -27,6 +28,7 @@ const ITEMS: NavItem[] = [
   { key: "portafolio", label: "Portafolio", icon: Building },
   { key: "tesis", label: "Tesis", icon: BookOpen },
   { key: "mercado", label: "Mercado", href: "/market", icon: BarChart3 },
+  { key: "backtest", label: "Backtest", href: "/backtest", icon: FlaskConical },
   { key: "alertas", label: "Alertas", icon: Bell },
   { key: "reportes", label: "Reportes", icon: FileText },
   { key: "configuracion", label: "Configuración", href: "/settings", icon: Settings },
