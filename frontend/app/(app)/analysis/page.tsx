@@ -1100,9 +1100,20 @@ export default function AnalysisPage() {
       setDetail(thesis);
       setSymbol(thesis.symbol);
       const signal = thesis.signal;
+      const activeSignal =
+        signal &&
+        (signal.status === "created" || signal.status === "active")
+          ? signal
+          : null;
+      const sentNotifications = thesis.notifications.filter(
+        (item) => item.status === "sent",
+      );
+      const hasFailedNotification = thesis.notifications.some(
+        (item) => item.status === "failed",
+      );
       const channelLabels = Array.from(
         new Set(
-          thesis.notifications.map((item) =>
+          sentNotifications.map((item) =>
             item.channel === "inapp"
               ? "in-app"
               : item.channel === "telegram"
@@ -1111,25 +1122,28 @@ export default function AnalysisPage() {
           ),
         ),
       );
+      let alert: string | null = null;
+      if (hasFailedNotification) {
+        alert = "Alerta in-app; Telegram falló.";
+      } else if (sentNotifications.length > 0) {
+        alert = `Alerta enviada (${
+          channelLabels.length > 0
+            ? channelLabels.join(" / ")
+            : "in-app/Telegram"
+        }).`;
+      }
       setRunBanner({
-        message: signal
+        message: activeSignal
           ? `Señal simulada creada: compra ${fmtQty(
-              signal.size_qty,
-            )} uds a ${fmtMoney(signal.entry)}; ${
+              activeSignal.size_qty,
+            )} uds a ${fmtMoney(activeSignal.entry)}; ${
               thesis.position
                 ? "posición paper abierta"
                 : "sin posición abierta"
             }.`
           : "Sin señal nueva (gate/anti-spam/posición).",
-        alert:
-          thesis.notifications.length > 0
-            ? `Alerta enviada (${
-                channelLabels.length > 0
-                  ? channelLabels.join(" / ")
-                  : "in-app/Telegram"
-              }).`
-            : null,
-        hasSignal: signal !== null,
+        alert,
+        hasSignal: activeSignal !== null,
       });
       void loadTheses(true);
     } catch (err) {

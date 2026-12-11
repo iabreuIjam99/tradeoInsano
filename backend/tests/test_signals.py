@@ -143,6 +143,20 @@ def test_signal_fill_uses_reference_close(db_session):
     assert snapshot["positions"][0]["pnl"] == pytest.approx(0.0)
 
 
+def test_create_signal_rejects_fill_at_or_above_target(db_session):
+    thesis = add_thesis(
+        db_session,
+        entry=100.0,
+        stop=98.0,
+        target=103.0,
+        reference_close=110.0,
+    )
+
+    assert create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    ) is None
+
+
 def test_create_signal_uses_local_day(db_session, monkeypatch):
     monkeypatch.setattr(
         "app.alerts.service.today_local",
@@ -468,7 +482,22 @@ def test_process_thesis_opens_position_and_notifies(db_session):
 def test_process_reconciles_signal_with_position(db_session):
     store = SecretsStore(db_session)
     store.set("portfolio.initial_cash", "1000")
-    store.set("portfolio.risk_per_trade_pct", "0.05")
+    store.set("portfolio.risk_per_trade_pct", "1.0")
+    store.set("portfolio.max_position_pct", "1.0")
+    store.set("portfolio.max_daily_loss_pct", "0.99")
+    account = get_account(db_session)
+    account.cash = 100.0
+    open_position(
+        db_session,
+        symbol="MSFT",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=99,
+    )
+    account = get_account(db_session)
+    account.cash = 100.0
+    db_session.commit()
     thesis = add_thesis(
         db_session,
         entry=100.0,
@@ -482,10 +511,45 @@ def test_process_reconciles_signal_with_position(db_session):
 
     assert result["signal"] is not None
     assert result["position"] is not None
-    assert result["position"].quantity == pytest.approx(2.5)
-    assert result["signal"].size_qty == pytest.approx(2.5)
-    assert result["signal"].risk_dollars == pytest.approx(25.0)
-    assert "riesgo $25.00" in notifier.sent[0]
+    assert result["position"].quantity == pytest.approx(1.0)
+    assert result["signal"].size_qty == pytest.approx(1.0)
+    assert result["signal"].risk_dollars == pytest.approx(10.0)
+    assert "riesgo $10.00" in notifier.sent[0]
+
+
+def test_process_deletes_signal_if_position_not_opened(
+    db_session, monkeypatch
+):
+    thesis = add_thesis(db_session)
+    monkeypatch.setattr(
+        "app.alerts.service.open_position",
+        lambda *args, **kwargs: None,
+    )
+
+    result = process_thesis(db_session, thesis)
+
+    assert result["signal"] is None
+    assert result["position"] is None
+    assert result["notifications"] == []
+    assert db_session.query(Signal).count() == 0
+
+
+def test_create_signal_replaces_legacy_skipped_signal(db_session):
+    thesis = add_thesis(db_session)
+    first = create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    )
+    assert first is not None
+    first.status = "skipped"
+    db_session.commit()
+
+    second = create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    )
+
+    assert second is not None
+    assert second.status == "created"
+    assert db_session.query(Signal).count() == 1
 
 
 def test_create_signal_skips_when_symbol_already_open(db_session):

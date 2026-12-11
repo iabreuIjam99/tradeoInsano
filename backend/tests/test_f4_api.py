@@ -246,6 +246,33 @@ def test_portfolio_empty_reset_and_snapshot(client, db):
     assert with_position["unrealized_pnl"] == 50.0
 
 
+def test_portfolio_missing_price_exposes_null_current_price(client, db):
+    headers = auth_headers(client)
+    client.post(
+        "/api/portfolio/reset",
+        headers=headers,
+        json={"initial_cash": 5_000},
+    )
+    open_position(
+        db,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+
+    body = client.get("/api/portfolio", headers=headers).json()
+
+    position = body["positions"][0]
+    assert position["current_price"] is None
+    assert position["price_available"] is False
+    assert position["price_as_of"] is None
+    assert position["stale"] is True
+    assert position["market_value"] == 500.0
+    assert body["equity"] == 5_000.0
+
+
 def test_signals_list(client, db):
     headers = auth_headers(client)
     for symbol in ("AAPL", "MSFT"):

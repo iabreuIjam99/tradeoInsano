@@ -30,6 +30,7 @@ _ALERT_DEFAULTS = {
     "max_per_day": 3,
     "cooldown_days": 3,
 }
+_ACTIVE_SIGNAL_STATUSES = ("created", "active")
 
 # Anti-spam and outbox are separate critical sections from the portfolio lock.
 _SIGNAL_LOCK = threading.Lock()
@@ -179,6 +180,8 @@ def create_signal(
     if reference is None or reference <= 0:
         return None
     fill = reference
+    if not (stop < fill < target):
+        return None
 
     open_position_exists = (
         db.query(PaperPosition)
@@ -195,7 +198,10 @@ def create_signal(
 
     if (
         db.query(Signal)
-        .filter(Signal.dedupe_key == dedupe_key)
+        .filter(
+            Signal.dedupe_key == dedupe_key,
+            Signal.status.in_(_ACTIVE_SIGNAL_STATUSES),
+        )
         .first()
         is not None
     ):
@@ -203,7 +209,10 @@ def create_signal(
 
     count = (
         db.query(Signal)
-        .filter(Signal.dedupe_key.like(f"%:buy:{day.isoformat()}"))
+        .filter(
+            Signal.dedupe_key.like(f"%:buy:{day.isoformat()}"),
+            Signal.status.in_(_ACTIVE_SIGNAL_STATUSES),
+        )
         .count()
     )
     if count >= settings["max_per_day"]:
@@ -214,6 +223,7 @@ def create_signal(
         .filter(
             Signal.symbol == symbol,
             Signal.action == "buy",
+            Signal.status.in_(_ACTIVE_SIGNAL_STATUSES),
         )
         .order_by(Signal.id.desc())
         .first()
@@ -252,6 +262,16 @@ def create_signal(
     )
     if quantity <= 0:
         return None
+
+    # Legacy skipped rows must not consume the unique dedupe key.
+    (
+        db.query(Signal)
+        .filter(
+            Signal.dedupe_key == dedupe_key,
+            Signal.status.notin_(_ACTIVE_SIGNAL_STATUSES),
+        )
+        .delete(synchronize_session=False)
+    )
 
     signal = Signal(
         thesis_id=thesis.id,
@@ -399,11 +419,10 @@ def process_thesis(
         signal_id=signal.id,
     )
     if position is None:
-        signal.status = "skipped"
+        db.delete(signal)
         db.commit()
-        db.refresh(signal)
         return {
-            "signal": signal,
+            "signal": None,
             "position": None,
             "notifications": [],
         }
