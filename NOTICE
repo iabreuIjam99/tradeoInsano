@@ -1,0 +1,15 @@
+TradeoInsano
+============
+
+Este proyecto incluye skills de guía para investigación cuantitativa vendorizadas de:
+
+  ml4t/skills — https://github.com/ml4t/skills
+  Licencia: Apache-2.0 (Apache License 2.0)
+  Commit: d15f42f23df7a372f241aafe3ad54fda61ada0de
+  Copyright: autores de Machine Learning for Algorithmic Trading (ML4T)
+
+Las skills se copian sin modificar desde `vendor/ml4t-skills` a `skills/ml4t/` y se
+indexan en `skills/index.json`. Se usan como guía de método (leakage, backtesting,
+validación, riesgo); no son código ejecutable ni sustituyen las pruebas.
+
+El texto completo de la licencia está en `vendor/ml4t-skills/LICENSE`.
