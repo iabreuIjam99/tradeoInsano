@@ -25,11 +25,11 @@ const ITEMS: NavItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { key: "mision", label: "Misión", icon: ShieldAlert },
   { key: "mesa", label: "Mesa", href: "/analysis", icon: Briefcase },
-  { key: "portafolio", label: "Portafolio", icon: Building },
+  { key: "portafolio", label: "Portafolio", href: "/portfolio", icon: Building },
   { key: "tesis", label: "Tesis", icon: BookOpen },
   { key: "mercado", label: "Mercado", href: "/market", icon: BarChart3 },
   { key: "backtest", label: "Backtest", href: "/backtest", icon: FlaskConical },
-  { key: "alertas", label: "Alertas", icon: Bell },
+  { key: "alertas", label: "Alertas", href: "/alerts", icon: Bell },
   { key: "reportes", label: "Reportes", icon: FileText },
   { key: "configuracion", label: "Configuración", href: "/settings", icon: Settings },
 ];

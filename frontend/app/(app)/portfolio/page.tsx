@@ -1,0 +1,606 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import Link from "next/link";
+import { api } from "@/lib/api";
+import { Button } from "@/components/button";
+import { Card } from "@/components/card";
+import { Field } from "@/components/field";
+import {
+  Building,
+  CircleDollarSign,
+  PiggyBank,
+  RefreshCw,
+  RotateCcw,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+
+/* ------------------------------------------------------------------ */
+/* Tipos de la API                                                     */
+/* ------------------------------------------------------------------ */
+
+interface Position {
+  symbol: string;
+  quantity: number;
+  entry_price: number;
+  current_price: number;
+  market_value: number;
+  unrealized_pnl: number;
+  stop: number;
+  target: number;
+  thesis_id: number | null;
+  status: string;
+}
+
+interface PortfolioSnapshot {
+  simulated: boolean;
+  account: { initial_cash: number; cash: number };
+  equity: number;
+  pnl_total: number;
+  return_pct: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  positions: Position[];
+}
+
+type LoadStatus = "loading" | "ready" | "error";
+
+interface UiError {
+  message: string;
+  detail?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Formato                                                             */
+/* ------------------------------------------------------------------ */
+
+const MONEY_FORMAT = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const QTY_FORMAT = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 4,
+});
+
+function errorMessage(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === "string") return reason;
+  return "Error desconocido";
+}
+
+function toUiError(reason: unknown): UiError {
+  const raw = errorMessage(reason);
+  if (raw === "initial_cash must be finite and > 0") {
+    return {
+      message: "El capital inicial debe ser un número finito mayor que cero.",
+    };
+  }
+  if (raw === "No se pudo conectar con la API") {
+    return { message: raw };
+  }
+  if (raw === "No autorizado" || raw === "Sesión no válida o expirada.") {
+    return { message: raw };
+  }
+  return {
+    message: "Ocurrió un error inesperado. Inténtalo de nuevo.",
+    detail: raw,
+  };
+}
+
+function fmtMoney(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  const formatted = MONEY_FORMAT.format(Math.abs(value));
+  return value < 0 ? `-$${formatted}` : `$${formatted}`;
+}
+
+function fmtQty(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return QTY_FORMAT.format(value);
+}
+
+function fmtPct(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  const pct = value * 100;
+  return `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`;
+}
+
+function toneClass(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "text-tradeo-text";
+  }
+  return value >= 0 ? "text-green-400" : "text-red-400";
+}
+
+/* ------------------------------------------------------------------ */
+/* Normalización defensiva                                             */
+/* ------------------------------------------------------------------ */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function normalizePosition(value: unknown): Position | null {
+  if (!isRecord(value) || typeof value.symbol !== "string") return null;
+  return {
+    symbol: value.symbol,
+    quantity: toNumber(value.quantity),
+    entry_price: toNumber(value.entry_price),
+    current_price: toNumber(value.current_price),
+    market_value: toNumber(value.market_value),
+    unrealized_pnl: toNumber(value.unrealized_pnl),
+    stop: toNumber(value.stop),
+    target: toNumber(value.target),
+    thesis_id:
+      typeof value.thesis_id === "number" ? value.thesis_id : null,
+    status: typeof value.status === "string" ? value.status : "open",
+  };
+}
+
+function normalizePortfolio(value: unknown): PortfolioSnapshot | null {
+  if (!isRecord(value)) return null;
+  const account = isRecord(value.account) ? value.account : {};
+  const positions = Array.isArray(value.positions)
+    ? value.positions
+        .map(normalizePosition)
+        .filter((item): item is Position => item !== null)
+    : [];
+  return {
+    simulated: value.simulated !== false,
+    account: {
+      initial_cash: toNumber(account.initial_cash),
+      cash: toNumber(account.cash),
+    },
+    equity: toNumber(value.equity),
+    pnl_total: toNumber(value.pnl_total),
+    return_pct: toNumber(value.return_pct),
+    realized_pnl: toNumber(value.realized_pnl),
+    unrealized_pnl: toNumber(value.unrealized_pnl),
+    positions,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Subcomponentes                                                      */
+/* ------------------------------------------------------------------ */
+
+function StatCard({
+  label,
+  value,
+  hint,
+  tone = "text-tradeo-text",
+  icon,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <Card className="p-4">
+      <div className="flex items-start gap-3">
+        <div className="rounded-lg bg-tradeo-bg p-2 text-tradeo-accent">
+          {icon}
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs text-tradeo-muted">{label}</p>
+          <p className={`font-semibold tabular-nums ${tone}`}>{value}</p>
+          {hint && <p className="text-xs text-tradeo-muted">{hint}</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const open = status === "open";
+  return (
+    <span
+      className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-medium ${
+        open
+          ? "border-green-500/40 bg-green-500/10 text-green-400"
+          : "border-tradeo-border bg-tradeo-bg text-tradeo-muted"
+      }`}
+    >
+      {open ? "Abierta" : status === "closed" ? "Cerrada" : status}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Página                                                              */
+/* ------------------------------------------------------------------ */
+
+export default function PortfolioPage() {
+  const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
+  const [status, setStatus] = useState<LoadStatus>("loading");
+  const [loadError, setLoadError] = useState<UiError | null>(null);
+
+  const [initialCash, setInitialCash] = useState("10000");
+  const [resetting, setResetting] = useState(false);
+  const [actionError, setActionError] = useState<UiError | null>(null);
+  const [notice, setNotice] = useState("");
+
+  const requestRef = useRef(0);
+
+  const loadPortfolio = useCallback(async () => {
+    const requestId = ++requestRef.current;
+    setStatus("loading");
+    setLoadError(null);
+    try {
+      const data = await api<unknown>("/api/portfolio");
+      if (requestRef.current !== requestId) return;
+      const normalized = normalizePortfolio(data);
+      if (!normalized) {
+        setLoadError({
+          message:
+            "La respuesta de la cartera no es válida. Inténtalo de nuevo.",
+        });
+        setStatus("error");
+        return;
+      }
+      setSnapshot(normalized);
+      setStatus("ready");
+    } catch (err) {
+      if (requestRef.current !== requestId) return;
+      setLoadError(toUiError(err));
+      setStatus("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      await loadPortfolio();
+    };
+    void load();
+  }, [loadPortfolio]);
+
+  const reset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const raw = initialCash.trim();
+    if (raw === "") {
+      setActionError({ message: "El capital inicial es obligatorio." });
+      return;
+    }
+    const cash = Number(raw.replace(",", "."));
+    if (!Number.isFinite(cash) || cash <= 0) {
+      setActionError({
+        message: "El capital inicial debe ser un número mayor que cero.",
+      });
+      return;
+    }
+    const confirmed = window.confirm(
+      `¿Reiniciar la cartera simulada con ${fmtMoney(cash)}? Se borrarán todas las posiciones y el historial de P&L.`,
+    );
+    if (!confirmed) return;
+
+    setResetting(true);
+    setActionError(null);
+    setNotice("");
+    try {
+      const data = await api<unknown>("/api/portfolio/reset", {
+        method: "POST",
+        body: JSON.stringify({ initial_cash: cash }),
+      });
+      const normalized = normalizePortfolio(data);
+      if (!normalized) {
+        setActionError({
+          message:
+            "La respuesta del reinicio no es válida. Actualiza e inténtalo de nuevo.",
+        });
+        return;
+      }
+      // Invalida cualquier carga en vuelo para no pisar el snapshot nuevo.
+      requestRef.current += 1;
+      setSnapshot(normalized);
+      setStatus("ready");
+      setLoadError(null);
+      setNotice(
+        `Cartera reiniciada con ${fmtMoney(normalized.account.initial_cash)}.`,
+      );
+    } catch (err) {
+      setActionError(toUiError(err));
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const positions = snapshot?.positions ?? [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-tradeo-text">
+              Portafolio
+            </h1>
+            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold tracking-wide text-amber-400">
+              SIMULADO
+            </span>
+          </div>
+          <p className="text-tradeo-muted">
+            Cartera de papel: no hay dinero real ni órdenes en el mercado.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => void loadPortfolio()}
+          disabled={status === "loading" || resetting}
+        >
+          <RefreshCw className="w-4 h-4 mr-1" aria-hidden="true" />
+          Actualizar
+        </Button>
+      </div>
+
+      {actionError && (
+        <div
+          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+          role="alert"
+        >
+          <p>{actionError.message}</p>
+          {actionError.detail && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-red-300/80">
+                Detalle técnico
+              </summary>
+              <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                {actionError.detail}
+              </p>
+            </details>
+          )}
+        </div>
+      )}
+      {notice && (
+        <div
+          className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
+          role="status"
+        >
+          {notice}
+        </div>
+      )}
+
+      {status === "loading" ? (
+        <p className="text-sm text-tradeo-muted" role="status">
+          Cargando cartera...
+        </p>
+      ) : status === "error" ? (
+        <Card className="p-5">
+          <div className="space-y-3" role="alert">
+            <p className="text-sm text-red-400">
+              No se pudo cargar la cartera:{" "}
+              {loadError?.message ?? "Error desconocido."}
+            </p>
+            {loadError?.detail && (
+              <details>
+                <summary className="cursor-pointer text-xs text-red-300/80">
+                  Detalle técnico
+                </summary>
+                <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                  {loadError.detail}
+                </p>
+              </details>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void loadPortfolio()}
+            >
+              Reintentar
+            </Button>
+          </div>
+        </Card>
+      ) : snapshot ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <StatCard
+              label="Efectivo"
+              value={fmtMoney(snapshot.account.cash)}
+              hint={`Inicial ${fmtMoney(snapshot.account.initial_cash)}`}
+              icon={<Wallet className="w-4 h-4" aria-hidden="true" />}
+            />
+            <StatCard
+              label="Equity"
+              value={fmtMoney(snapshot.equity)}
+              icon={<Building className="w-4 h-4" aria-hidden="true" />}
+            />
+            <StatCard
+              label="P&L total"
+              value={`${fmtMoney(snapshot.pnl_total)} (${fmtPct(
+                snapshot.return_pct,
+              )})`}
+              tone={toneClass(snapshot.pnl_total)}
+              icon={
+                snapshot.pnl_total >= 0 ? (
+                  <TrendingUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <TrendingDown className="w-4 h-4" aria-hidden="true" />
+                )
+              }
+            />
+            <StatCard
+              label="Realizado"
+              value={fmtMoney(snapshot.realized_pnl)}
+              tone={toneClass(snapshot.realized_pnl)}
+              icon={<CircleDollarSign className="w-4 h-4" aria-hidden="true" />}
+            />
+            <StatCard
+              label="No realizado"
+              value={fmtMoney(snapshot.unrealized_pnl)}
+              tone={toneClass(snapshot.unrealized_pnl)}
+              icon={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
+            />
+          </div>
+
+          <Card className="p-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tradeo-border px-5 py-3">
+              <h2 className="font-semibold text-tradeo-text">
+                Posiciones abiertas
+              </h2>
+              <span className="text-xs text-tradeo-muted">
+                {positions.length} posici{positions.length === 1 ? "ón" : "ones"}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-sm">
+                <caption className="sr-only">
+                  Posiciones abiertas de la cartera simulada
+                </caption>
+                <thead className="bg-tradeo-bg text-tradeo-muted">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-medium">Símbolo</th>
+                    <th className="px-4 py-2 text-right font-medium">
+                      Cantidad
+                    </th>
+                    <th className="px-4 py-2 text-right font-medium">
+                      Entrada
+                    </th>
+                    <th className="px-4 py-2 text-right font-medium">
+                      Actual
+                    </th>
+                    <th className="px-4 py-2 text-right font-medium">Valor</th>
+                    <th className="px-4 py-2 text-right font-medium">
+                      P&L no realizado
+                    </th>
+                    <th className="px-4 py-2 text-right font-medium">Stop</th>
+                    <th className="px-4 py-2 text-right font-medium">
+                      Objetivo
+                    </th>
+                    <th className="px-4 py-2 text-left font-medium">Tesis</th>
+                    <th className="px-4 py-2 text-left font-medium">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {positions.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={10}
+                        className="px-4 py-6 text-center text-sm text-tradeo-muted"
+                      >
+                        Sin posiciones abiertas.
+                      </td>
+                    </tr>
+                  ) : (
+                    positions.map((position) => (
+                      <tr
+                        key={position.symbol}
+                        className="border-t border-tradeo-border hover:bg-[#151519]"
+                      >
+                        <td className="px-4 py-2 font-medium text-tradeo-text">
+                          {position.symbol}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                          {fmtQty(position.quantity)}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                          {fmtMoney(position.entry_price)}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                          {fmtMoney(position.current_price)}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                          {fmtMoney(position.market_value)}
+                        </td>
+                        <td
+                          className={`px-4 py-2 text-right tabular-nums ${toneClass(
+                            position.unrealized_pnl,
+                          )}`}
+                        >
+                          {fmtMoney(position.unrealized_pnl)}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
+                          {fmtMoney(position.stop)}
+                        </td>
+                        <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
+                          {fmtMoney(position.target)}
+                        </td>
+                        <td className="px-4 py-2">
+                          {position.thesis_id !== null ? (
+                            <Link
+                              href="/analysis"
+                              className="text-tradeo-accent hover:underline"
+                              title="Abrir la Mesa de análisis"
+                            >
+                              #{position.thesis_id}
+                            </Link>
+                          ) : (
+                            <span className="text-tradeo-muted">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2">
+                          <StatusBadge status={position.status} />
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-4">
+            <div>
+              <h2 className="font-semibold text-tradeo-text">
+                Reiniciar cartera
+              </h2>
+              <p className="text-sm text-tradeo-muted">
+                Borra todas las posiciones simuladas y vuelve a empezar con el
+                capital indicado.
+              </p>
+            </div>
+            <form
+              onSubmit={reset}
+              noValidate
+              className="flex flex-col gap-3 sm:flex-row sm:items-end"
+            >
+              <div className="w-full sm:max-w-xs">
+                <Field
+                  label="Capital inicial"
+                  id="portfolio-initial-cash"
+                  type="number"
+                  value={initialCash}
+                  onChange={setInitialCash}
+                  disabled={resetting}
+                  helper="USD. Debe ser mayor que cero."
+                />
+              </div>
+              <Button
+                type="submit"
+                variant="danger"
+                className="h-[38px] w-full sm:w-auto"
+                disabled={resetting}
+              >
+                <RotateCcw className="w-4 h-4 mr-1" aria-hidden="true" />
+                {resetting ? "Reiniciando..." : "Reiniciar cartera"}
+              </Button>
+            </form>
+          </Card>
+        </>
+      ) : (
+        <Card className="p-8 text-center text-sm text-tradeo-muted">
+          No hay datos de cartera disponibles.
+        </Card>
+      )}
+    </div>
+  );
+}

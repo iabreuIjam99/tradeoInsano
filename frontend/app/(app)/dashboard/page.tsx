@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
@@ -26,6 +27,7 @@ interface DashboardSummary {
   watchlist_count: number;
   last_cycle_at: string | null;
   alerts_today: number;
+  unread_alerts: number;
   next_run_at: string | null;
 }
 interface RunNowResult {
@@ -54,10 +56,11 @@ interface StatCardProps {
   value: string;
   icon: ReactNode;
   error?: string;
+  href?: string;
 }
 
-function StatCard({ label, value, icon, error }: StatCardProps) {
-  return (
+function StatCard({ label, value, icon, error, href }: StatCardProps) {
+  const card = (
     <Card className="p-4">
       <div className="flex items-center gap-3">
         <div className="rounded-lg p-2 bg-tradeo-bg">{icon}</div>
@@ -73,6 +76,18 @@ function StatCard({ label, value, icon, error }: StatCardProps) {
       </div>
     </Card>
   );
+
+  if (href) {
+    return (
+      <Link
+        href={href}
+        className="block rounded-[12px] hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+      >
+        {card}
+      </Link>
+    );
+  }
+  return card;
 }
 
 export default function DashboardPage() {
@@ -252,8 +267,15 @@ export default function DashboardPage() {
         />
         <StatCard
           label="Alertas hoy"
-          value={summary ? String(summary.alerts_today) : "—"}
+          value={summary ? String(summary.alerts_today ?? 0) : "—"}
           icon={<Bell className="w-5 h-5 text-tradeo-muted" />}
+          href="/alerts"
+        />
+        <StatCard
+          label="Sin leer"
+          value={summary ? String(summary.unread_alerts ?? 0) : "—"}
+          icon={<Bell className="w-5 h-5 text-amber-400" />}
+          href="/alerts"
         />
         <StatCard
           label="Próxima ejecución"
