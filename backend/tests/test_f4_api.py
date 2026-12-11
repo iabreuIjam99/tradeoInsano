@@ -238,6 +238,9 @@ def test_portfolio_empty_reset_and_snapshot(client, db):
     assert with_position["account"]["cash"] == account.cash
     assert position["symbol"] == "AAPL"
     assert position["current_price"] == 110.0
+    assert position["price_available"] is True
+    assert position["price_as_of"] == "2025-01-03"
+    assert position["stale"] is True
     assert position["unrealized_pnl"] == 50.0
     assert position["status"] == "open"
     assert with_position["unrealized_pnl"] == 50.0

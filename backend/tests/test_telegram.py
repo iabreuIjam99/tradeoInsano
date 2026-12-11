@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import httpx
 import pytest
 
@@ -141,6 +143,15 @@ def test_telegram_from_settings_requires_token_and_chat(db_session):
     assert notifier is not None
     assert notifier.token == "token"
     assert notifier.chat_id == "42"
+
+
+def test_httpx_info_logs_do_not_expose_token(caplog):
+    caplog.set_level(logging.INFO)
+    logging.getLogger("httpx").info(
+        "POST https://api.telegram.org/botsecret-token/sendMessage"
+    )
+
+    assert "secret-token" not in caplog.text
 
 
 def test_telegram_close_only_owned_client(monkeypatch):

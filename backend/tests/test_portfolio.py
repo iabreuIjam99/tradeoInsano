@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.core.timeutils import today_local
 from app.models.bar import Bar
 from app.models.paper import PaperPosition
 from app.portfolio.service import (
     analyze_position,
     get_account,
     get_portfolio_settings,
+    latest_price_details,
     latest_prices,
     mark_and_close,
     open_position,
@@ -184,6 +186,46 @@ def test_open_position_updates_cash_and_rejects_duplicate(db_session):
     assert get_account(db_session).cash == pytest.approx(9_000.0)
 
 
+def test_open_position_uses_local_today(db_session, monkeypatch):
+    monkeypatch.setattr(
+        "app.portfolio.service.today_local",
+        lambda: date(2030, 1, 2),
+    )
+
+    position = open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+
+    assert position is not None
+    assert position.entry_date == date(2030, 1, 2)
+
+
+def test_mark_and_close_uses_local_today(db_session, monkeypatch):
+    position = open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=date(2030, 1, 2),
+    )
+    assert position is not None
+    monkeypatch.setattr(
+        "app.portfolio.service.today_local",
+        lambda: date(2030, 1, 3),
+    )
+
+    mark_and_close(db_session, {"AAPL": 85.0})
+
+    assert position.exit_date == date(2030, 1, 3)
+
+
 def test_mark_and_close_stop_and_target(db_session):
     first = open_position(
         db_session,
@@ -215,11 +257,11 @@ def test_mark_and_close_stop_and_target(db_session):
 
     assert len(closed) == 2
     assert first.status == "closed"
-    assert first.exit_price == pytest.approx(90.0)
-    assert first.realized_pnl == pytest.approx(-100.0)
+    assert first.exit_price == pytest.approx(85.0)
+    assert first.realized_pnl == pytest.approx(-150.0)
     assert first.exit_date == date(2025, 1, 3)
-    assert second.exit_price == pytest.approx(240.0)
-    assert second.realized_pnl == pytest.approx(200.0)
+    assert second.exit_price == pytest.approx(250.0)
+    assert second.realized_pnl == pytest.approx(250.0)
     assert second.exit_date == date(2025, 1, 4)
     assert get_account(db_session).cash == pytest.approx(10_100.0)
 
@@ -265,7 +307,7 @@ def test_snapshot_pnl(db_session):
     assert after["positions"] == []
 
 
-def test_snapshot_uses_entry_without_price(db_session):
+def test_snapshot_without_price_marks_at_cost(db_session):
     open_position(
         db_session,
         symbol="AAPL",
@@ -277,9 +319,75 @@ def test_snapshot_uses_entry_without_price(db_session):
 
     snapshot = portfolio_snapshot(db_session, {})
 
-    assert snapshot["positions"][0]["price"] == pytest.approx(100.0)
+    row = snapshot["positions"][0]
+    assert row["price"] is None
+    assert row["price_available"] is False
+    assert row["price_as_of"] is None
+    assert row["stale"] is True
+    assert row["market_value"] == pytest.approx(1_000.0)
+    assert row["pnl"] == pytest.approx(0.0)
     assert snapshot["equity"] == pytest.approx(10_000.0)
     assert snapshot["unrealized"] == pytest.approx(0.0)
+
+
+def test_latest_price_details_flags_stale_and_missing(db_session):
+    today = today_local()
+    add_bar(db_session, "AAPL", 100.0, today - timedelta(days=10))
+    add_bar(db_session, "MSFT", 200.0, today)
+
+    details = latest_price_details(
+        db_session, ["AAPL", "MSFT", "NOPE"]
+    )
+
+    assert details["AAPL"]["price"] == 100.0
+    assert details["AAPL"]["date"] == today - timedelta(days=10)
+    assert details["AAPL"]["stale"] is True
+    assert details["MSFT"]["stale"] is False
+    assert "NOPE" not in details
+
+
+def test_snapshot_bar_before_entry_is_unavailable(db_session):
+    today = today_local()
+    add_bar(db_session, "AAPL", 110.0, today - timedelta(days=2))
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=today - timedelta(days=1),
+    )
+
+    snapshot = portfolio_snapshot(db_session)
+
+    row = snapshot["positions"][0]
+    assert row["price_available"] is False
+    assert row["price"] is None
+    assert row["market_value"] == pytest.approx(1_000.0)
+
+
+def test_snapshot_old_bar_is_available_but_stale(db_session):
+    today = today_local()
+    add_bar(db_session, "AAPL", 110.0, today - timedelta(days=10))
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=today - timedelta(days=20),
+    )
+
+    snapshot = portfolio_snapshot(db_session)
+
+    row = snapshot["positions"][0]
+    assert row["price_available"] is True
+    assert row["price"] == 110.0
+    assert row["price_as_of"] == (today - timedelta(days=10)).isoformat()
+    assert row["stale"] is True
+    assert row["market_value"] == pytest.approx(1_100.0)
 
 
 def test_suggest_size_floors_fractional_quantity():
@@ -326,7 +434,10 @@ def test_mark_and_close_ignores_non_finite_prices(db_session):
     assert mark_and_close(db_session, {"AAPL": float("nan")}) == []
     snapshot = portfolio_snapshot(db_session, {"AAPL": float("inf")})
 
-    assert snapshot["positions"][0]["price"] == pytest.approx(100.0)
+    row = snapshot["positions"][0]
+    assert row["price"] is None
+    assert row["price_available"] is False
+    assert snapshot["equity"] == pytest.approx(10_000.0)
 
 
 def test_open_position_max_positions_and_cash_exhaustion(db_session):

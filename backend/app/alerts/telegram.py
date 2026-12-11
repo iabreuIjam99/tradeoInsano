@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 import httpx
 
 from app.services.secrets_store import SecretsStore
+
+# httpx logs full request URLs at INFO, including the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 class TelegramError(Exception):

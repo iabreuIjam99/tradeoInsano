@@ -10,12 +10,14 @@ from functools import wraps
 
 from sqlalchemy.exc import IntegrityError
 
+from app.core.timeutils import today_local
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
 from app.portfolio.service import (
     get_account,
     get_portfolio_settings,
+    latest_price_details,
     open_position,
     suggest_size,
 )
@@ -154,18 +156,29 @@ def create_signal(
     stop = _finite_number(thesis.stop)
     target = _finite_number(thesis.target)
     confidence = _finite_number(thesis.confidence)
+    symbol = str(thesis.symbol).strip().upper()
     if (
-        entry is None
+        not symbol
+        or entry is None
         or stop is None
         or target is None
         or confidence is None
         or entry <= stop
+        or target <= entry
+        or not 0 <= confidence <= 1
     ):
         return None
 
     settings = get_alert_settings(db)
-    day = today or date.today()
-    symbol = str(thesis.symbol).strip().upper()
+    day = today or today_local()
+
+    reference = _finite_number(thesis.reference_close)
+    if reference is None or reference <= 0:
+        detail = latest_price_details(db, [symbol]).get(symbol)
+        reference = detail["price"] if detail is not None else None
+    if reference is None or reference <= 0:
+        return None
+    fill = reference
 
     open_position_exists = (
         db.query(PaperPosition)
@@ -223,10 +236,14 @@ def create_signal(
     equity = account.cash + sum(
         row.quantity * row.entry_price for row in open_rows
     )
+    if equity <= account.initial_cash * (
+        1 - portfolio["max_daily_loss_pct"]
+    ) + 1e-9:
+        return None
     quantity, risk_dollars = suggest_size(
         equity,
         account.cash,
-        entry,
+        fill,
         stop,
         risk_pct=portfolio["risk_per_trade_pct"],
         max_position_pct=portfolio["max_position_pct"],
@@ -240,7 +257,7 @@ def create_signal(
         thesis_id=thesis.id,
         symbol=symbol,
         action="buy",
-        entry=entry,
+        entry=fill,
         stop=stop,
         target=target,
         confidence=confidence,
@@ -265,10 +282,14 @@ def _telegram_message(signal: Signal, thesis) -> str:
         short = short[:177] + "..."
     action_label = "compra" if signal.action == "buy" else signal.action
     effective_risk = signal.size_qty * (signal.entry - signal.stop)
+    recommended = _finite_number(getattr(thesis, "entry", None))
+    recommended_text = (
+        f"{recommended:.2f}" if recommended is not None else "n/d"
+    )
     return (
         f"SIMULADO · {signal.symbol} {action_label}\n"
-        f"entrada {signal.entry:.2f} | stop {signal.stop:.2f} | "
-        f"objetivo {signal.target:.2f}\n"
+        f"entrada recomendada {recommended_text} | fill {signal.entry:.2f} | "
+        f"stop {signal.stop:.2f} | objetivo {signal.target:.2f}\n"
         f"confianza {signal.confidence:.2f} | "
         f"riesgo ${effective_risk:.2f}\n"
         f"tesis: {short}"
@@ -386,6 +407,12 @@ def process_thesis(
             "position": None,
             "notifications": [],
         }
+    signal.size_qty = position.quantity
+    signal.risk_dollars = position.quantity * (
+        signal.entry - signal.stop
+    )
+    db.commit()
+    db.refresh(signal)
     notifications = notify_signal(
         db, signal, thesis, notifier=notifier
     )

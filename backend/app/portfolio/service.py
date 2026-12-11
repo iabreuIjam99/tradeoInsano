@@ -13,6 +13,7 @@ from functools import wraps
 
 from sqlalchemy.exc import IntegrityError
 
+from app.core.timeutils import today_local
 from app.models.bar import Bar
 from app.models.paper import PaperAccount, PaperPosition
 from app.services.secrets_store import SecretsStore
@@ -233,7 +234,7 @@ def open_position(
         symbol=normalized,
         quantity=quantity,
         entry_price=entry_value,
-        entry_date=entry_date or date.today(),
+        entry_date=entry_date or today_local(),
         stop=stop_value,
         target=target_value,
         thesis_id=thesis_id,
@@ -250,9 +251,10 @@ def open_position(
     return position
 
 
-def latest_prices(db, symbols: list[str]) -> dict[str, float]:
-    """Return the latest stored close for each symbol that has bars."""
-    prices: dict[str, float] = {}
+def latest_price_details(db, symbols: list[str]) -> dict[str, dict]:
+    """Return latest price/date/stale for each symbol with a finite close."""
+    today = today_local()
+    details: dict[str, dict] = {}
     for symbol in symbols:
         normalized = str(symbol).strip().upper()
         row = (
@@ -261,11 +263,25 @@ def latest_prices(db, symbols: list[str]) -> dict[str, float]:
             .order_by(Bar.date.desc())
             .first()
         )
-        if row is not None:
-            close = float(row.close)
-            if math.isfinite(close):
-                prices[normalized] = close
-    return prices
+        if row is None:
+            continue
+        close = float(row.close)
+        if not math.isfinite(close):
+            continue
+        details[normalized] = {
+            "price": close,
+            "date": row.date,
+            "stale": (today - row.date).days > 5,
+        }
+    return details
+
+
+def latest_prices(db, symbols: list[str]) -> dict[str, float]:
+    """Return the latest stored close for each symbol that has bars."""
+    return {
+        symbol: detail["price"]
+        for symbol, detail in latest_price_details(db, symbols).items()
+    }
 
 
 def analyze_position(price: float, entry: float, stop: float, target: float) -> str:
@@ -319,9 +335,14 @@ def mark_and_close(
         )
         if signal == "hold":
             continue
-        exit_price = position.stop if signal == "stop" else position.target
+        if signal == "stop":
+            exit_price = min(price, position.stop)
+        else:
+            exit_price = max(price, position.target)
         position.exit_price = float(exit_price)
-        position.exit_date = date_map.get(position.symbol, date.today())
+        position.exit_date = date_map.get(
+            position.symbol, today_local()
+        )
         position.realized_pnl = (
             position.exit_price - position.entry_price
         ) * position.quantity
@@ -336,22 +357,60 @@ def mark_and_close(
     return closed
 
 
-def portfolio_snapshot(db, prices: dict[str, float]) -> dict:
-    """Return paper cash/equity/P&L and open positions marked to market."""
+def portfolio_snapshot(
+    db, prices: dict[str, float] | None = None
+) -> dict:
+    """Return paper cash/equity/P&L and open positions marked to market.
+
+    When a position has no usable price (no bar, or only a bar before its
+    entry date), ``current_price`` is ``None``, ``price_available`` is False
+    and equity/market value use the entry cost.
+    """
     account = get_account(db)
-    marked = _normalized_prices(prices)
     positions = (
         db.query(PaperPosition)
         .filter(PaperPosition.status == "open")
         .all()
     )
+    marked = _normalized_prices(prices or {})
+    details = latest_price_details(
+        db, [position.symbol for position in positions]
+    )
     rows: list[dict] = []
     market_value = 0.0
     unrealized = 0.0
     for position in positions:
-        price = marked.get(position.symbol, position.entry_price)
-        value = position.quantity * price
-        pnl = (price - position.entry_price) * position.quantity
+        detail = details.get(position.symbol)
+        provided = marked.get(position.symbol)
+        price = None
+        price_as_of = None
+        stale = True
+        available = False
+        if detail is not None:
+            if (
+                position.entry_date is None
+                or detail["date"] >= position.entry_date
+            ):
+                price = (
+                    provided
+                    if provided is not None
+                    else detail["price"]
+                )
+                price_as_of = detail["date"].isoformat()
+                stale = detail["stale"]
+                available = True
+        elif provided is not None:
+            price = provided
+            stale = False
+            available = True
+
+        if available and price is not None:
+            value = position.quantity * price
+            pnl = (price - position.entry_price) * position.quantity
+        else:
+            price = None
+            value = position.quantity * position.entry_price
+            pnl = 0.0
         market_value += value
         unrealized += pnl
         rows.append(
@@ -367,6 +426,9 @@ def portfolio_snapshot(db, prices: dict[str, float]) -> dict:
                 "stop": position.stop,
                 "target": position.target,
                 "price": price,
+                "price_available": available,
+                "price_as_of": price_as_of,
+                "stale": stale,
                 "market_value": value,
                 "pnl": pnl,
                 "thesis_id": position.thesis_id,

@@ -24,6 +24,7 @@ from app.portfolio.service import (
     get_account,
     get_portfolio_settings,
     open_position,
+    portfolio_snapshot,
     suggest_size,
 )
 from app.services.secrets_store import SecretsStore
@@ -39,7 +40,10 @@ def add_thesis(
     stop: float = 90.0,
     target: float = 120.0,
     confidence: float = 0.7,
+    reference_close: float | None = None,
 ) -> Thesis:
+    if reference_close is None:
+        reference_close = entry
     row = Thesis(
         symbol=symbol,
         action=action,
@@ -56,6 +60,7 @@ def add_thesis(
         gate_reasons_json="[]",
         model="fake-model",
         usage_json="{}",
+        reference_close=reference_close,
     )
     db.add(row)
     db.commit()
@@ -114,8 +119,71 @@ def test_signal_from_approved_buy(db_session):
     assert signal.action == "buy"
     assert signal.size_qty == 10.0
     assert signal.risk_dollars == 100.0
+    assert signal.entry == 100.0
     assert signal.dedupe_key == "AAPL:buy:2025-01-02"
     assert signal.status == "created"
+
+
+def test_signal_fill_uses_reference_close(db_session):
+    thesis = add_thesis(
+        db_session,
+        entry=90.1,
+        stop=90.0,
+        target=110.0,
+        reference_close=100.0,
+    )
+
+    result = process_thesis(db_session, thesis)
+
+    assert result["signal"] is not None
+    assert result["signal"].entry == 100.0
+    assert result["position"] is not None
+    assert result["position"].entry_price == 100.0
+    snapshot = portfolio_snapshot(db_session, {"AAPL": 100.0})
+    assert snapshot["positions"][0]["pnl"] == pytest.approx(0.0)
+
+
+def test_create_signal_uses_local_day(db_session, monkeypatch):
+    monkeypatch.setattr(
+        "app.alerts.service.today_local",
+        lambda: date(2030, 1, 2),
+    )
+    thesis = add_thesis(db_session)
+
+    signal = create_signal(db_session, thesis)
+
+    assert signal is not None
+    assert signal.dedupe_key == "AAPL:buy:2030-01-02"
+
+
+def test_create_signal_rejects_invalid_schema(db_session):
+    bad_target = add_thesis(db_session, entry=100.0, target=100.0)
+    bad_confidence = add_thesis(db_session, confidence=1.2)
+    empty_symbol = add_thesis(db_session, symbol="")
+
+    assert create_signal(
+        db_session, bad_target, today=date(2025, 1, 2)
+    ) is None
+    assert create_signal(
+        db_session, bad_confidence, today=date(2025, 1, 2)
+    ) is None
+    assert create_signal(
+        db_session, empty_symbol, today=date(2025, 1, 2)
+    ) is None
+
+
+def test_create_signal_blocks_after_daily_loss(db_session):
+    store = SecretsStore(db_session)
+    store.set("portfolio.initial_cash", "10000")
+    store.set("portfolio.max_daily_loss_pct", "0.05")
+    account = get_account(db_session)
+    account.cash = 9_000.0
+    db_session.commit()
+    thesis = add_thesis(db_session)
+
+    assert create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    ) is None
 
 
 def test_signal_skips_not_approved_or_hold(db_session):
@@ -395,6 +463,29 @@ def test_process_thesis_opens_position_and_notifies(db_session):
     assert result["position"].signal_id == result["signal"].id
     assert len(result["notifications"]) == 1
     assert result["notifications"][0].channel == "inapp"
+
+
+def test_process_reconciles_signal_with_position(db_session):
+    store = SecretsStore(db_session)
+    store.set("portfolio.initial_cash", "1000")
+    store.set("portfolio.risk_per_trade_pct", "0.05")
+    thesis = add_thesis(
+        db_session,
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        reference_close=100.0,
+    )
+    notifier = FakeNotifier()
+
+    result = process_thesis(db_session, thesis, notifier=notifier)
+
+    assert result["signal"] is not None
+    assert result["position"] is not None
+    assert result["position"].quantity == pytest.approx(2.5)
+    assert result["signal"].size_qty == pytest.approx(2.5)
+    assert result["signal"].risk_dollars == pytest.approx(25.0)
+    assert "riesgo $25.00" in notifier.sent[0]
 
 
 def test_create_signal_skips_when_symbol_already_open(db_session):

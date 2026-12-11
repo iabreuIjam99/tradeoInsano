@@ -179,8 +179,8 @@ def test_cycle_closes_stop_and_prevents_duplicate_signal(
     closed = db_session.get(PaperPosition, opened.id)
     assert closed is not None
     assert closed.status == "closed"
-    assert closed.exit_price == 99.0
-    assert closed.realized_pnl == -25.0
+    assert closed.exit_price == 98.0
+    assert closed.realized_pnl == -50.0
     assert db_session.query(Signal).count() == 1
     assert db_session.query(Notification).count() >= 1
     assert notifier.sent
