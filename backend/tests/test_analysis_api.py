@@ -138,7 +138,19 @@ def seed_backtest(db, symbol: str = "AAPL") -> BacktestRun:
                     "start": 95,
                     "end": 120,
                     "metrics": metrics_payload(),
-                }
+                },
+                {
+                    "train_end": 120,
+                    "start": 125,
+                    "end": 150,
+                    "metrics": metrics_payload(),
+                },
+                {
+                    "train_end": 150,
+                    "start": 155,
+                    "end": 180,
+                    "metrics": metrics_payload(),
+                },
             ]
         ),
         equity_json="[]",

@@ -126,6 +126,11 @@ def _detail(row: Thesis) -> dict:
         "atr14": row.atr14,
         "backtest_run_id": row.backtest_run_id,
         "backtest": backtest,
+        "backtest_notes": (
+            "Los folds son out-of-sample de una estrategia fija (sin "
+            "reentrenar); n_trials es el catálogo de estrategias, no una "
+            "búsqueda del usuario."
+        ),
         "context_hash": row.context_hash,
     }
 

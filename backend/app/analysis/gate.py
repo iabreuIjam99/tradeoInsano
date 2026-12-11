@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+from datetime import date, datetime
+
+from app.core.timeutils import today_local
 
 
 def _as_float(value: object) -> float | None:
@@ -56,24 +59,50 @@ def _metrics_finite(metrics: object, *, require_values: bool) -> bool:
     return found or not require_values
 
 
+def _as_date(value: object) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).date()
+        except ValueError:
+            return None
+    return None
+
+
 def _backtest_ok(backtest: object) -> bool:
-    """A gate-eligible backtest exposes finite metrics and at least one fold."""
+    """Require a recent, multi-fold, traded backtest with provenance."""
     if not isinstance(backtest, dict):
         return False
-    if not _metrics_finite(backtest.get("metrics"), require_values=True):
+    metrics = backtest.get("metrics")
+    if not _metrics_finite(metrics, require_values=True):
         return False
-    for key in ("is_metrics", "oos_metrics"):
-        value = backtest.get(key, {})
-        if value is None:
-            value = {}
-        if not isinstance(value, dict):
-            return False
-        if not _metrics_finite(value, require_values=False):
-            return False
-    folds = backtest.get("folds")
-    if isinstance(folds, bool) or not isinstance(folds, int) or folds < 1:
+    n_trades = _as_float(metrics.get("n_trades"))
+    if n_trades is None or n_trades < 5:
         return False
-    return True
+    segments = backtest.get("segments")
+    if not isinstance(segments, list) or len(segments) < 3:
+        return False
+    valid_segments = 0
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        if _metrics_finite(segment.get("metrics"), require_values=True):
+            valid_segments += 1
+    if valid_segments < 3:
+        return False
+    data_hash = backtest.get("data_hash")
+    strategy = backtest.get("strategy")
+    if not isinstance(data_hash, str) or not data_hash.strip():
+        return False
+    if not isinstance(strategy, str) or not strategy.strip():
+        return False
+    created = _as_date(backtest.get("created_at"))
+    if created is None:
+        return False
+    return (today_local() - created).days <= 30
 
 
 def _anchor_reasons(
@@ -199,7 +228,10 @@ def evaluate_thesis(
     if backtest is None:
         soft.append("Sin backtest")
     elif not _backtest_ok(backtest):
-        hard.append("Backtest inválido: métricas no finitas o sin folds")
+        soft.append(
+            "Backtest insuficiente: requiere n_trades>=5, >=3 folds OOS "
+            "con métricas, data_hash/estrategia y antigüedad <=30 días"
+        )
 
     if hard:
         return "rejected", hard

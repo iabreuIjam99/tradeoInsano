@@ -7,6 +7,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
 
 from app.core.config import settings
+from app.core.crypto import harden_key_permissions
 
 hasher = PasswordHasher()
 
@@ -18,15 +19,18 @@ def _get_jwt_key() -> bytes:
 
     keys_dir = settings.keys_dir
     keys_dir.mkdir(parents=True, exist_ok=True)
+    harden_key_permissions(keys_dir, is_dir=True)
     key_path = keys_dir / "jwt.key"
 
     if key_path.exists():
+        harden_key_permissions(key_path)
         return key_path.read_bytes()
 
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(key_path, flags, 0o600)
     except FileExistsError:
+        harden_key_permissions(key_path)
         return key_path.read_bytes()
 
     key = secrets.token_bytes(32)
@@ -34,6 +38,7 @@ def _get_jwt_key() -> bytes:
         os.write(fd, key)
     finally:
         os.close(fd)
+    harden_key_permissions(key_path)
     return key
 
 

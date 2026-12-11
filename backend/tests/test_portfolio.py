@@ -227,6 +227,7 @@ def test_mark_and_close_uses_local_today(db_session, monkeypatch):
 
 
 def test_mark_and_close_stop_and_target(db_session):
+    today = today_local()
     first = open_position(
         db_session,
         symbol="AAPL",
@@ -234,7 +235,7 @@ def test_mark_and_close_stop_and_target(db_session):
         stop=90.0,
         target=120.0,
         thesis_id=1,
-        entry_date=date(2025, 1, 2),
+        entry_date=today - timedelta(days=2),
     )
     second = open_position(
         db_session,
@@ -243,7 +244,7 @@ def test_mark_and_close_stop_and_target(db_session):
         stop=180.0,
         target=240.0,
         thesis_id=2,
-        entry_date=date(2025, 1, 2),
+        entry_date=today - timedelta(days=2),
     )
     assert first is not None and second is not None
     assert first.quantity == pytest.approx(10.0)
@@ -252,17 +253,20 @@ def test_mark_and_close_stop_and_target(db_session):
     closed = mark_and_close(
         db_session,
         {"AAPL": 85.0, "MSFT": 250.0},
-        dates={"AAPL": date(2025, 1, 3), "MSFT": date(2025, 1, 4)},
+        dates={
+            "AAPL": today - timedelta(days=1),
+            "MSFT": today,
+        },
     )
 
     assert len(closed) == 2
     assert first.status == "closed"
     assert first.exit_price == pytest.approx(85.0)
     assert first.realized_pnl == pytest.approx(-150.0)
-    assert first.exit_date == date(2025, 1, 3)
+    assert first.exit_date == today - timedelta(days=1)
     assert second.exit_price == pytest.approx(250.0)
     assert second.realized_pnl == pytest.approx(250.0)
-    assert second.exit_date == date(2025, 1, 4)
+    assert second.exit_date == today
     assert get_account(db_session).cash == pytest.approx(10_100.0)
 
     assert mark_and_close(
@@ -271,7 +275,10 @@ def test_mark_and_close_stop_and_target(db_session):
     assert get_account(db_session).cash == pytest.approx(10_100.0)
 
 
-def test_snapshot_pnl(db_session):
+def test_mark_and_close_uses_bar_date_and_ignores_stale_or_zero(
+    db_session,
+):
+    today = today_local()
     open_position(
         db_session,
         symbol="AAPL",
@@ -279,7 +286,31 @@ def test_snapshot_pnl(db_session):
         stop=90.0,
         target=120.0,
         thesis_id=1,
-        entry_date=date(2025, 1, 2),
+        entry_date=today - timedelta(days=20),
+    )
+    add_bar(db_session, "AAPL", 80.0, today - timedelta(days=10))
+
+    assert mark_and_close(db_session, {"AAPL": 80.0}) == []
+    assert mark_and_close(db_session, {"AAPL": 0.0}) == []
+
+    add_bar(db_session, "AAPL", 85.0, today - timedelta(days=1))
+    closed = mark_and_close(db_session, {"AAPL": 85.0})
+
+    assert len(closed) == 1
+    assert closed[0].exit_date == today - timedelta(days=1)
+    assert closed[0].exit_price == pytest.approx(85.0)
+
+
+def test_snapshot_pnl(db_session):
+    today = today_local()
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=today - timedelta(days=2),
     )
 
     snapshot = portfolio_snapshot(db_session, {"AAPL": 110.0})
@@ -297,7 +328,9 @@ def test_snapshot_pnl(db_session):
     assert snapshot["positions"][0]["pnl"] == pytest.approx(100.0)
 
     mark_and_close(
-        db_session, {"AAPL": 120.0}, dates={"AAPL": date(2025, 1, 3)}
+        db_session,
+        {"AAPL": 120.0},
+        dates={"AAPL": today_local() - timedelta(days=1)},
     )
     after = portfolio_snapshot(db_session, {"AAPL": 120.0})
 
@@ -521,7 +554,9 @@ def test_reset_deletes_closed_positions_and_keeps_other_tables(db_session):
         thesis_id=1,
     )
     mark_and_close(
-        db_session, {"AAPL": 120.0}, dates={"AAPL": date(2025, 1, 3)}
+        db_session,
+        {"AAPL": 120.0},
+        dates={"AAPL": today_local() - timedelta(days=1)},
     )
     add_bar(db_session, "AAPL", 120.0, date(2025, 1, 3))
 

@@ -3,11 +3,45 @@
 Key is stored at <keys_dir>/secret.key (created if missing, permissions 0600).
 Env var TRADEO_SECRET_KEY overrides the path.
 """
+import logging
 import os
+import subprocess
+from pathlib import Path
 
 from cryptography.fernet import Fernet
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def harden_key_permissions(path: Path, *, is_dir: bool = False) -> None:
+    """Best-effort Windows ACL hardening for a key file or keys directory."""
+    if os.name != "nt":
+        return
+    username = os.environ.get("USERNAME")
+    if not username:
+        logger.warning("Could not harden key permissions: USERNAME missing")
+        return
+    grant = f"{username}:"
+    if is_dir:
+        grant += "(OI)(CI)"
+    grant += "(R,W)"
+    try:
+        subprocess.run(
+            [
+                "icacls",
+                str(path),
+                "/inheritance:r",
+                "/grant:r",
+                grant,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        logger.warning("Could not harden key permissions for %s", path)
 
 
 def _get_key() -> bytes:
@@ -19,9 +53,11 @@ def _get_key() -> bytes:
 
     keys_dir = settings.keys_dir
     keys_dir.mkdir(parents=True, exist_ok=True)
+    harden_key_permissions(keys_dir, is_dir=True)
     key_path = keys_dir / "secret.key"
 
     if key_path.exists():
+        harden_key_permissions(key_path)
         return key_path.read_bytes()
 
     # Create with O_EXCL to avoid race; mode 0600
@@ -29,6 +65,7 @@ def _get_key() -> bytes:
     try:
         fd = os.open(key_path, flags, 0o600)
     except FileExistsError:
+        harden_key_permissions(key_path)
         return key_path.read_bytes()
 
     key = Fernet.generate_key()
@@ -36,6 +73,7 @@ def _get_key() -> bytes:
         os.write(fd, key)
     finally:
         os.close(fd)
+    harden_key_permissions(key_path)
     return key
 
 

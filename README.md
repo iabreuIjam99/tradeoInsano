@@ -33,15 +33,15 @@ URLs:
 
 - API: http://127.0.0.1:8000
 - Documentación de la API: http://127.0.0.1:8000/docs
-- Panel web: http://localhost:3000
+- Panel web: http://127.0.0.1:3000
 
-Abre el panel en **http://localhost:3000** (no en el puerto de la API). En el
+Abre el panel en **http://127.0.0.1:3000** (no en el puerto de la API). En el
 primer arranque la base de datos está vacía y la pantalla de acceso pedirá crear
 la contraseña; no hay usuario por defecto.
 
 ## Primer acceso
 
-1. Abre http://localhost:3000. La app redirige a `/login`.
+1. Abre http://127.0.0.1:3000. La app redirige a `/login`.
 2. Si es la primera vez, la pantalla detecta que no hay acceso y pide **crear**
    la contraseña (mínimo 8 caracteres, con confirmación). Se guarda para el
    usuario `owner`.

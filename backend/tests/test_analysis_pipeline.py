@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import date, datetime, timedelta
 
@@ -114,13 +115,16 @@ def metrics_payload() -> dict:
 
 
 def valid_backtest() -> dict:
+    segment = {"metrics": metrics_payload()}
     return {
         "metrics": metrics_payload(),
         "is_metrics": metrics_payload(),
         "oos_metrics": metrics_payload(),
         "data_hash": "a" * 64,
         "strategy": "sma_cross",
-        "folds": 1,
+        "folds": 3,
+        "segments": [segment, segment, segment],
+        "created_at": datetime.now().isoformat(),
     }
 
 
@@ -149,7 +153,19 @@ def seed_backtest(
                     "start": 95,
                     "end": 120,
                     "metrics": metrics_payload(),
-                }
+                },
+                {
+                    "train_end": 120,
+                    "start": 125,
+                    "end": 150,
+                    "metrics": metrics_payload(),
+                },
+                {
+                    "train_end": 150,
+                    "start": 155,
+                    "end": 180,
+                    "metrics": metrics_payload(),
+                },
             ]
         ),
         equity_json="[]",
@@ -515,6 +531,42 @@ def test_gate_approved_with_anchored_context_and_backtest():
     assert status == "approved", reasons
 
 
+def test_gate_insufficient_backtest_needs_review():
+    backtest = copy.deepcopy(valid_backtest())
+    backtest["metrics"]["n_trades"] = 0
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(),
+        backtest=backtest,
+    )
+    assert status == "needs_review"
+    assert any("Backtest insuficiente" in reason for reason in reasons)
+
+    one_fold = copy.deepcopy(valid_backtest())
+    one_fold["segments"] = one_fold["segments"][:1]
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(),
+        backtest=one_fold,
+    )
+    assert status == "needs_review"
+    assert any("Backtest insuficiente" in reason for reason in reasons)
+
+    old = copy.deepcopy(valid_backtest())
+    old["created_at"] = (
+        datetime.now() - timedelta(days=40)
+    ).isoformat()
+    status, reasons = evaluate_thesis(
+        SYNTHESIS,
+        gate_evidence(),
+        context=market_context(),
+        backtest=old,
+    )
+    assert status == "needs_review"
+
+
 def test_gate_far_entry_and_micro_stop_rejected():
     thesis = dict(
         SYNTHESIS, entry=1000.0, stop=999.99, target=1000.015
@@ -628,6 +680,10 @@ def test_pipeline_uses_symbol_backtest(client, db_session):
         "oos_metrics",
         "data_hash",
         "strategy",
+        "segments",
+        "n_trials",
+        "folds_kind",
+        "created_at",
     }
     assert stored["metrics"]["sharpe"] == 1.1
 
@@ -650,7 +706,7 @@ def test_pipeline_explicit_backtest_from_other_symbol_needs_review(
     assert result.backtest is None
 
 
-def test_pipeline_backtest_without_folds_rejected(client, db_session):
+def test_pipeline_backtest_without_folds_needs_review(client, db_session):
     seed_market(db_session)
     row = seed_backtest(db_session)
     row.segments_json = "[]"
@@ -661,8 +717,11 @@ def test_pipeline_backtest_without_folds_rejected(client, db_session):
 
     result = run_analysis(db_session, "AAPL", fake)
 
-    assert result.gate_status == "rejected"
-    assert any("Backtest inválido" in reason for reason in result.gate_reasons)
+    assert result.gate_status == "needs_review"
+    assert any(
+        "Backtest insuficiente" in reason
+        for reason in result.gate_reasons
+    )
 
 
 def test_pipeline_missing_explicit_backtest_raises(client, db_session):

@@ -17,6 +17,8 @@ from app.alerts.service import (
 )
 from app.alerts.telegram import TelegramError
 from app.core.db import SessionLocal
+from app.core.timeutils import today_local
+from app.models.bar import Bar
 from app.models.notification import Notification
 from app.models.signal import Signal
 from app.models.thesis import Thesis
@@ -129,7 +131,7 @@ def test_signal_fill_uses_reference_close(db_session):
         db_session,
         entry=90.1,
         stop=90.0,
-        target=110.0,
+        target=120.0,
         reference_close=100.0,
     )
 
@@ -151,6 +153,53 @@ def test_create_signal_rejects_fill_at_or_above_target(db_session):
         target=103.0,
         reference_close=110.0,
     )
+
+    assert create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    ) is None
+
+
+def test_create_signal_rejects_poor_reward_risk_after_fill(db_session):
+    thesis = add_thesis(
+        db_session,
+        entry=90.0,
+        stop=88.0,
+        target=110.0,
+        reference_close=100.0,
+    )
+
+    assert create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    ) is None
+
+
+def test_create_signal_uses_mark_to_market_for_kill_switch(db_session):
+    store = SecretsStore(db_session)
+    store.set("portfolio.initial_cash", "10000")
+    store.set("portfolio.max_daily_loss_pct", "0.05")
+    get_account(db_session)
+    position = open_position(
+        db_session,
+        symbol="MSFT",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+    assert position is not None
+    db_session.add(
+        Bar(
+            symbol="MSFT",
+            date=today_local(),
+            open=40.0,
+            high=40.0,
+            low=40.0,
+            close=40.0,
+            volume=1_000,
+        )
+    )
+    db_session.commit()
+    thesis = add_thesis(db_session)
 
     assert create_signal(
         db_session, thesis, today=date(2025, 1, 2)

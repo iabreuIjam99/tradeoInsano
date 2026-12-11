@@ -299,7 +299,7 @@ def _normalized_prices(prices: dict[str, float]) -> dict[str, float]:
     normalized: dict[str, float] = {}
     for symbol, price in prices.items():
         value = _finite_number(price)
-        if value is not None:
+        if value is not None and value > 0:
             normalized[str(symbol).strip().upper()] = value
     return normalized
 
@@ -318,6 +318,7 @@ def mark_and_close(
         str(symbol).strip().upper(): value
         for symbol, value in (dates or {}).items()
     }
+    today = today_local()
     account = get_account(db)
     positions = (
         db.query(PaperPosition)
@@ -328,6 +329,17 @@ def mark_and_close(
     for position in positions:
         price = marked.get(position.symbol)
         if price is None:
+            continue
+        exit_day = date_map.get(position.symbol)
+        if exit_day is None:
+            last_bar = (
+                db.query(Bar)
+                .filter(Bar.symbol == position.symbol)
+                .order_by(Bar.date.desc())
+                .first()
+            )
+            exit_day = last_bar.date if last_bar is not None else today
+        if (today - exit_day).days > 5:
             continue
         signal = analyze_position(
             price,
@@ -342,9 +354,7 @@ def mark_and_close(
         else:
             exit_price = max(price, position.target)
         position.exit_price = float(exit_price)
-        position.exit_date = date_map.get(
-            position.symbol, today_local()
-        )
+        position.exit_date = exit_day
         position.realized_pnl = (
             position.exit_price - position.entry_price
         ) * position.quantity

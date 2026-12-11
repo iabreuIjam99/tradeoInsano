@@ -84,7 +84,19 @@ def seed_symbol(db, symbol: str, days: int = 120) -> None:
                         "start": 95,
                         "end": 120,
                         "metrics": METRICS,
-                    }
+                    },
+                    {
+                        "train_end": 120,
+                        "start": 125,
+                        "end": 150,
+                        "metrics": METRICS,
+                    },
+                    {
+                        "train_end": 150,
+                        "start": 155,
+                        "end": 180,
+                        "metrics": METRICS,
+                    },
                 ]
             ),
             equity_json="[]",

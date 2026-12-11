@@ -19,10 +19,7 @@ from app.models.paper import PaperPosition
 from app.models.report import Report
 from app.models.signal import Signal
 from app.models.thesis import Thesis
-from app.portfolio.service import (
-    get_account,
-    latest_price_details,
-)
+from app.portfolio.service import latest_price_details
 from app.reports.snapshots import snapshot_equity
 
 logger = logging.getLogger(__name__)
@@ -58,11 +55,10 @@ def _as_float(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
-def _close_on_or_before(db, symbol: str, day: date) -> float | None:
+def _close_on(db, symbol: str, day: date) -> float | None:
     row = (
         db.query(Bar)
-        .filter(Bar.symbol == symbol, Bar.date <= day)
-        .order_by(Bar.date.desc())
+        .filter(Bar.symbol == symbol, Bar.date == day)
         .first()
     )
     if row is None:
@@ -117,6 +113,12 @@ def _top_positions(db) -> list[dict]:
     return positions[:5]
 
 
+def _money(value: object) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"${float(value):,.2f}"
+    return "n/d"
+
+
 def _body(summary: dict, spy_reason: str | None) -> str:
     ret = summary["return_pct"]
     spy = summary["spy_return_pct"]
@@ -127,10 +129,10 @@ def _body(summary: dict, spy_reason: str | None) -> str:
     lines = [
         f"SIMULADO · Reporte {kind_label} "
         f"{summary['period_start']} → {summary['period_end']}",
-        f"Equity: ${summary['equity_start']:,.2f} → "
-        f"${summary['equity_end']:,.2f}",
+        f"Equity: {_money(summary['equity_start'])} → "
+        f"{_money(summary['equity_end'])}",
         f"Retorno: {ret_text} | "
-        f"P&L bruto: ${summary['pnl']:,.2f}",
+        f"P&L bruto (sin comisiones): {_money(summary['pnl'])}",
     ]
     if spy is None:
         lines.append(
@@ -147,13 +149,17 @@ def _body(summary: dict, spy_reason: str | None) -> str:
     lines.append(
         f"Trades cerrados: {summary['closed_trades']} | "
         f"Win rate: {win_text} | "
-        f"P&L realizado: ${summary['realized_pnl']:,.2f}"
+        f"P&L realizado: {_money(summary['realized_pnl'])}"
+    )
+    positions = summary["positions_open"]
+    positions_text = (
+        str(positions) if positions is not None else "n/d (histórico)"
     )
     lines.append(
         f"Señales: {summary['signals']} | Tesis: {summary['theses']} | "
         f"Alertas: {summary['alerts']} | "
-        f"Posiciones abiertas: {summary['positions_open']} | "
-        f"Cash: ${summary['cash']:,.2f}"
+        f"Posiciones abiertas: {positions_text} | "
+        f"Cash: {_money(summary['cash'])}"
     )
     return "\n".join(lines)
 
@@ -260,6 +266,7 @@ def report_to_dict(report: Report) -> dict:
         "period_end": report.period_end.isoformat(),
         "summary": summary if isinstance(summary, dict) else {},
         "body": report.body_text,
+        "gross": True,
         "created_at": (
             created_at.isoformat() if created_at is not None else None
         ),
@@ -289,7 +296,6 @@ def generate_report(
             _dispatch_report(db, existing, notifier)
         return existing
 
-    account = get_account(db)
     end_snapshot = snapshot_equity(db, as_of=end)
     start_snapshot = snapshot_equity(
         db, as_of=start - timedelta(days=1)
@@ -301,39 +307,35 @@ def generate_report(
         end_snapshot.date if end_snapshot is not None else None
     )
     equity_end = (
-        end_snapshot.equity
-        if end_snapshot is not None
-        else account.initial_cash
+        end_snapshot.equity if end_snapshot is not None else None
     )
     equity_start = (
-        start_snapshot.equity
-        if start_snapshot is not None
-        else account.initial_cash
+        start_snapshot.equity if start_snapshot is not None else None
     )
-    cash = (
-        end_snapshot.cash
-        if end_snapshot is not None
-        else account.initial_cash
-    )
+    cash = end_snapshot.cash if end_snapshot is not None else None
     return_pct = (
         (equity_end / equity_start - 1.0)
-        if equity_start > 0
+        if equity_start is not None
+        and equity_end is not None
+        and equity_start > 0
         else None
     )
-    pnl = equity_end - equity_start
+    pnl = (
+        equity_end - equity_start
+        if equity_start is not None and equity_end is not None
+        else None
+    )
 
     spy_reason = None
     if equity_start_date is None or equity_end_date is None:
-        spy_start = None
-        spy_end = None
         spy_return = None
-        spy_reason = "sin snapshots para alinear SPY"
+        spy_reason = "sin snapshots de inicio/fin para alinear SPY"
     else:
-        spy_start = _close_on_or_before(db, "SPY", equity_start_date)
-        spy_end = _close_on_or_before(db, "SPY", equity_end_date)
+        spy_start = _close_on(db, "SPY", equity_start_date)
+        spy_end = _close_on(db, "SPY", equity_end_date)
         if spy_start is None or spy_end is None:
             spy_return = None
-            spy_reason = "sin barras SPY en fechas alineadas"
+            spy_reason = "sin cierre SPY exacto en las fechas alineadas"
         else:
             spy_return = spy_end / spy_start - 1.0
     spy_as_of = (
@@ -363,12 +365,16 @@ def generate_report(
     signals = _count_between(db, Signal, start, end)
     theses = _count_between(db, Thesis, start, end)
     alerts = _count_alerts(db, start, end)
-    open_positions = (
-        db.query(PaperPosition)
-        .filter(PaperPosition.status == "open")
-        .count()
-    )
-    top_positions = _top_positions(db)
+    if end == today_local():
+        open_positions = (
+            db.query(PaperPosition)
+            .filter(PaperPosition.status == "open")
+            .count()
+        )
+        top_positions = _top_positions(db)
+    else:
+        open_positions = None
+        top_positions = []
 
     summary = {
         "kind": kind,
@@ -387,8 +393,10 @@ def generate_report(
             else None
         ),
         "spy_as_of": spy_as_of,
+        "spy_reason": spy_reason,
         "return_pct": return_pct,
         "pnl": pnl,
+        "gross": True,
         "spy_return_pct": spy_return,
         "alpha_pct": alpha,
         "realized_pnl": realized,

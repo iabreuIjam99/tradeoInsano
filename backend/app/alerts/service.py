@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 
 from sqlalchemy.exc import IntegrityError
 
 from app.core.timeutils import today_local
+from app.models.equity_snapshot import EquitySnapshot
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
@@ -18,7 +19,9 @@ from app.portfolio.service import (
     get_account,
     get_portfolio_settings,
     latest_price_details,
+    latest_prices,
     open_position,
+    portfolio_snapshot,
     suggest_size,
 )
 from app.services.secrets_store import SecretsStore
@@ -182,6 +185,12 @@ def create_signal(
     fill = reference
     if not (stop < fill < target):
         return None
+    risk_per_share = fill - stop
+    reward_per_share = target - fill
+    if risk_per_share <= 0 or reward_per_share / risk_per_share < (
+        1.5 - 1e-9
+    ):
+        return None
 
     open_position_exists = (
         db.query(PaperPosition)
@@ -243,10 +252,18 @@ def create_signal(
         .filter(PaperPosition.status == "open")
         .all()
     )
-    equity = account.cash + sum(
-        row.quantity * row.entry_price for row in open_rows
+    prices = latest_prices(db, [row.symbol for row in open_rows])
+    snapshot = portfolio_snapshot(db, prices)
+    equity = float(snapshot["equity"])
+    prior = (
+        db.query(EquitySnapshot)
+        .filter(EquitySnapshot.date == day - timedelta(days=1))
+        .first()
     )
-    if equity <= account.initial_cash * (
+    day_start = (
+        prior.equity if prior is not None else account.initial_cash
+    )
+    if equity <= day_start * (
         1 - portfolio["max_daily_loss_pct"]
     ) + 1e-9:
         return None

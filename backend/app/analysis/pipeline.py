@@ -284,6 +284,8 @@ def _backtest_snapshot(row: BacktestRun) -> tuple[dict, int]:
     metrics = blob.get("metrics")
     is_metrics = blob.get("is_metrics")
     oos_metrics = blob.get("oos_metrics")
+    raw_segments = _json_list(row.segments_json)
+    segments = [item for item in raw_segments if isinstance(item, dict)]
     snapshot = _finite_json(
         {
             "metrics": metrics if isinstance(metrics, dict) else {},
@@ -291,12 +293,18 @@ def _backtest_snapshot(row: BacktestRun) -> tuple[dict, int]:
             "oos_metrics": oos_metrics if isinstance(oos_metrics, dict) else {},
             "data_hash": row.data_hash,
             "strategy": row.strategy,
+            "segments": segments,
+            "n_trials": blob.get("n_trials"),
+            "folds_kind": "oos_fixed_strategy",
+            "created_at": (
+                row.created_at.isoformat()
+                if row.created_at is not None
+                else None
+            ),
         }
     )
     assert isinstance(snapshot, dict)
-    segments = _json_list(row.segments_json)
-    folds = sum(1 for item in segments if isinstance(item, dict))
-    return snapshot, folds
+    return snapshot, len(segments)
 
 
 def _load_backtest(

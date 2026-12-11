@@ -18,7 +18,7 @@ from app.models.paper import PaperPosition
 from app.models.report import Report
 from app.models.signal import Signal
 from app.models.thesis import Thesis
-from app.portfolio.service import get_account, reset_portfolio
+from app.portfolio.service import get_account, open_position, reset_portfolio
 from app.reports.engine import generate_report, report_to_dict
 from app.reports.snapshots import snapshot_equity
 
@@ -251,6 +251,44 @@ def test_weekly_spy_uses_previous_close_for_alignment(client, db_session):
 
     assert summary["spy_return_pct"] == pytest.approx(0.05)
     assert summary["alpha_pct"] == pytest.approx(0.0)
+
+
+def test_report_requires_exact_spy_bars(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, start, 10_000.0)
+    add_snapshot(db_session, end, 10_100.0)
+    add_bar(db_session, "SPY", start, 100.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["spy_return_pct"] is None
+    assert summary["alpha_pct"] is None
+    assert "exacto" in report.body_text
+
+
+def test_historical_report_omits_current_positions(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 7)
+    add_snapshot(db_session, start - timedelta(days=1), 10_000.0)
+    add_snapshot(db_session, end, 10_000.0)
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=end - timedelta(days=1),
+    )
+
+    report = generate_report(db_session, "weekly", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["positions_open"] is None
+    assert summary["top_positions"] == []
+    assert "n/d (histórico)" in report.body_text
 
 
 def test_report_without_spy(client, db_session):
@@ -489,8 +527,9 @@ def test_reset_removes_snapshots_and_reports(client, db_session):
 
     assert db_session.query(EquitySnapshot).count() == 1
     assert db_session.query(Report).count() == 1
-    assert summary["equity_start"] == 10_000.0
-    assert summary["pnl"] == pytest.approx(0.0)
+    assert summary["equity_start"] is None
+    assert summary["pnl"] is None
+    assert summary["equity_end"] == 10_000.0
 
 
 def test_report_idempotent_same_day(client, db_session):

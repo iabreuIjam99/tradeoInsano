@@ -21,7 +21,7 @@ from app.llm.client import LLMClient, LLMError, LLMNotConfigured
 from app.models.paper import PaperPosition
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
-from app.portfolio.service import latest_prices, mark_and_close
+from app.portfolio.service import latest_price_details, mark_and_close
 from app.reports.engine import generate_report
 from app.reports.snapshots import snapshot_equity
 from app.services.audit import record_audit
@@ -67,9 +67,19 @@ def _mark_positions(db: Session) -> tuple[list, list[str]]:
     symbols = sorted(set(watch_symbols) | set(open_symbols))
     if not symbols:
         return [], []
-    prices = latest_prices(db, symbols)
+    details = latest_price_details(db, symbols)
+    prices = {
+        symbol: detail["price"]
+        for symbol, detail in details.items()
+        if not detail["stale"]
+    }
+    dates = {
+        symbol: detail["date"]
+        for symbol, detail in details.items()
+        if not detail["stale"]
+    }
     price_errors = [symbol for symbol in open_symbols if symbol not in prices]
-    closed = mark_and_close(db, prices)
+    closed = mark_and_close(db, prices, dates=dates)
     return closed, price_errors
 
 
