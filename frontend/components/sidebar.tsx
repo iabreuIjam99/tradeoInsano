@@ -30,7 +30,7 @@ const ITEMS: NavItem[] = [
   { key: "mercado", label: "Mercado", href: "/market", icon: BarChart3 },
   { key: "backtest", label: "Backtest", href: "/backtest", icon: FlaskConical },
   { key: "alertas", label: "Alertas", href: "/alerts", icon: Bell },
-  { key: "reportes", label: "Reportes", icon: FileText },
+  { key: "reportes", label: "Reportes", href: "/reports", icon: FileText },
   { key: "configuracion", label: "Configuración", href: "/settings", icon: Settings },
 ];
 
