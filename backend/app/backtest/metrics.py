@@ -34,6 +34,14 @@ def deflated_sharpe(sharpe: float, n_trials: int, n_obs: int) -> float:
     The null standard error is ``1/sqrt(n_obs - 1)`` and the expected maximum
     under the null is that error times the Euler-Mascheroni approximation, so
     the result is a probability in ``[0, 1]`` (not a p-value).
+
+    This is the simplified normal variant: it assumes zero skew, kurtosis 3
+    and unit cross-trial Sharpe dispersion because the signature carries no
+    skew/kurtosis/``sr_std`` inputs. The full Bailey–López de Prado correction
+    adds ``-skew*SR + (kurtosis-1)/4*SR^2`` to the variance and a cross-trial
+    ``sr_std`` to ``E[max]``; for fat-tailed or highly correlated trials this
+    simplified probability can be optimistic, so treat it as a lower bound on
+    the multiple-testing haircut.
     """
     if not isinstance(sharpe, (int, float)) or not math.isfinite(sharpe):
         return 0.0
@@ -54,15 +62,25 @@ def deflated_sharpe(sharpe: float, n_trials: int, n_obs: int) -> float:
 def compute_metrics(
     equity: list[dict], trades: list[Trade], n_trials: int = 1
 ) -> dict:
-    """Compute return/risk metrics from an equity curve and its trades."""
+    """Compute return/risk metrics from an equity curve and its trades.
+
+    If the equity series or any derived return is non-finite, the affected
+    metrics are returned as ``None`` instead of propagating ``NaN``/``inf``.
+    """
     values = [float(row["equity"]) for row in equity]
+    finite_series = all(math.isfinite(value) for value in values)
     returns: list[float] = []
-    for previous, current in zip(values, values[1:], strict=False):
-        if previous > 0:
-            returns.append(current / previous - 1.0)
+    if finite_series:
+        for previous, current in zip(values, values[1:], strict=False):
+            if previous > 0:
+                daily = current / previous - 1.0
+                if not math.isfinite(daily):
+                    finite_series = False
+                    break
+                returns.append(daily)
 
     total_return: float | None = None
-    if len(values) >= 2 and values[0] > 0:
+    if finite_series and len(values) >= 2 and values[0] > 0:
         total_return = values[-1] / values[0] - 1.0
 
     cagr: float | None = None
@@ -83,14 +101,14 @@ def compute_metrics(
     sharpe: float | None = None
     sortino: float | None = None
     mean_return: float | None = None
-    if returns:
+    if finite_series and returns:
         mean_return = statistics.fmean(returns)
-    if len(returns) >= 2:
+    if finite_series and len(returns) >= 2:
         dispersion = statistics.stdev(returns)
         volatility = dispersion * math.sqrt(_TRADING_DAYS)
         if dispersion > 0:
             sharpe = mean_return / dispersion * math.sqrt(_TRADING_DAYS)
-    if returns and mean_return is not None:
+    if finite_series and returns and mean_return is not None:
         downside = math.sqrt(
             sum(min(value, 0.0) ** 2 for value in returns) / len(returns)
         )
@@ -98,7 +116,7 @@ def compute_metrics(
             sortino = mean_return / downside * math.sqrt(_TRADING_DAYS)
 
     max_drawdown: float | None = None
-    if values:
+    if finite_series and values:
         peak: float | None = None
         drawdown = 0.0
         for value in values:
@@ -109,7 +127,7 @@ def compute_metrics(
         max_drawdown = drawdown
 
     win_rate: float | None = None
-    if returns:
+    if finite_series and returns:
         win_rate = sum(1 for value in returns if value > 0) / len(returns)
 
     exposure: float | None = None
@@ -120,16 +138,18 @@ def compute_metrics(
         exposure = held / len(equity)
 
     turnover: float | None = None
-    if values:
+    if finite_series and values:
         mean_equity = statistics.fmean(values)
-        if mean_equity > 0:
-            traded = sum(
-                abs(trade.shares * trade.price) for trade in trades
-            )
+        traded = sum(
+            abs(trade.shares * trade.price) for trade in trades
+        )
+        if mean_equity > 0 and math.isfinite(traded):
             turnover = traded / mean_equity
+            if not math.isfinite(turnover):
+                turnover = None
 
     deflated: float | None = None
-    if sharpe is not None and len(returns) >= 2:
+    if finite_series and sharpe is not None and len(returns) >= 2:
         deflated = deflated_sharpe(sharpe, n_trials, len(returns))
 
     return {
@@ -154,7 +174,8 @@ def segment_indices(
 
     Train is always ``[0, train_end)`` and grows each fold; test is
     ``[test_start, test_end)`` and starts exactly ``embargo`` bars after the
-    training window. Folds never overlap and leave the embargo untouched.
+    training window. Folds never overlap and leave the embargo untouched; the
+    last fold extends to ``n`` so no trailing bars are dropped.
     """
     if n_splits < 1:
         raise ValueError("n_splits must be >= 1")
@@ -171,7 +192,10 @@ def segment_indices(
     for index in range(n_splits):
         train_end = min_train + index * step
         test_start = train_end + embargo
-        test_end = min(n, train_end + step)
+        if index == n_splits - 1:
+            test_end = n
+        else:
+            test_end = min(n, train_end + step)
         if test_start >= test_end:
             raise ValueError("embargo leaves no test bars in a fold")
         folds.append((train_end, test_start, test_end))
@@ -185,13 +209,10 @@ def is_oos_split(n: int, ratio: float = 0.7) -> tuple[int, int]:
     walk-forward case. ``oos_start`` equals ``in_sample_end`` so callers can
     slice ``[:in_sample_end]`` and ``[oos_start:]`` directly.
     """
-    if n < 1:
-        raise ValueError("n must be >= 1")
+    if n < 2:
+        raise ValueError("n must be >= 2")
     if not 0 < ratio < 1:
         raise ValueError("ratio must be in (0, 1)")
     split = int(n * ratio)
-    if n >= 2:
-        split = min(max(split, 1), n - 1)
-    else:
-        split = 0
+    split = min(max(split, 1), n - 1)
     return (split, split)

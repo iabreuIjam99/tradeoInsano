@@ -27,13 +27,21 @@ class StrategySpec:
     name: str
     label: str
     params: tuple[ParamSpec, ...]
-    factory: Callable[[dict[str, float]], Strategy]
+    factory: Callable[[dict[str, int | float]], Strategy]
+
+
+_INTEGER_PARAMS = frozenset({"fast", "slow", "lookback"})
 
 
 def validate_params(
     name: str, params: dict[str, object] | None
-) -> dict[str, float]:
-    """Merge defaults, reject unknown keys, NaN/inf and out-of-range values."""
+) -> dict[str, int | float]:
+    """Merge defaults, reject unknown keys, NaN/inf and out-of-range values.
+
+    Window parameters (``fast``, ``slow``, ``lookback``) must be whole
+    numbers and are normalised to ``int``. Booleans, non-numeric strings and
+    non-string parameter names are rejected with ``ValueError``.
+    """
     spec = STRATEGIES.get(name)
     if spec is None:
         raise ValueError(f"unknown strategy: {name}")
@@ -44,15 +52,20 @@ def validate_params(
     else:
         raise ValueError("params must be a mapping")
 
+    if any(not isinstance(key, str) for key in provided):
+        raise ValueError("param names must be strings")
+
     known = {param.name for param in spec.params}
     unknown = set(provided) - known
     if unknown:
-        names = ", ".join(sorted(unknown))
+        names = ", ".join(sorted(str(key) for key in unknown))
         raise ValueError(f"unknown params for {name}: {names}")
 
-    values: dict[str, float] = {}
+    values: dict[str, int | float] = {}
     for param in spec.params:
         raw = provided.get(param.name, param.default)
+        if isinstance(raw, bool):
+            raise ValueError(f"{param.name} must be a finite number")
         try:
             value = float(raw)
         except (TypeError, ValueError) as exc:
@@ -66,7 +79,12 @@ def validate_params(
                 f"{param.name} must be in "
                 f"[{param.minimum}, {param.maximum}]"
             )
-        values[param.name] = value
+        if param.name in _INTEGER_PARAMS:
+            if not value.is_integer():
+                raise ValueError(f"{param.name} must be an integer")
+            values[param.name] = int(value)
+        else:
+            values[param.name] = value
 
     if name == "sma_cross" and values["fast"] >= values["slow"]:
         raise ValueError("fast must be < slow")
@@ -88,9 +106,9 @@ class SmaCross:
         slow = int(float(self.params["slow"]))
         if len(history) < slow:
             return 0.0
-        closes = [float(bar["close"]) for bar in history]
-        fast_mean = sum(closes[-fast:]) / fast
-        slow_mean = sum(closes[-slow:]) / slow
+        window = [float(bar["close"]) for bar in history[-slow:]]
+        fast_mean = sum(window[-fast:]) / fast
+        slow_mean = sum(window) / slow
         return 1.0 if fast_mean > slow_mean else 0.0
 
 
@@ -111,11 +129,13 @@ class Momentum:
         threshold = float(self.params["threshold"])
         if len(history) < lookback + 1:
             return 0.0
-        closes = [float(bar["close"]) for bar in history]
-        base = closes[-lookback - 1]
+        window = [
+            float(bar["close"]) for bar in history[-lookback - 1:]
+        ]
+        base = window[0]
         if base <= 0:
             return 0.0
-        momentum = closes[-1] / base - 1.0
+        momentum = window[-1] / base - 1.0
         return 1.0 if momentum > threshold else 0.0
 
 
@@ -128,6 +148,10 @@ class MeanReversion:
         self.params: dict[str, object] = validate_params(
             self.name, {"lookback": lookback, "z": z}
         )
+        self._invested = False
+
+    def reset(self) -> None:
+        """Clear the long/flat state so a new engine run starts fresh."""
         self._invested = False
 
     def target_exposure(self, history: list[dict]) -> float:

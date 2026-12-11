@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import date, timedelta
 
 import pytest
@@ -69,6 +70,51 @@ def test_max_drawdown_and_win_rate():
     assert metrics["max_drawdown"] == pytest.approx(0.25)
     assert metrics["total_return"] == pytest.approx(-0.10)
     assert metrics["win_rate"] == pytest.approx(0.5)
+
+
+def test_cagr_and_annualisation_match_known_curve():
+    metrics = compute_metrics(
+        equity_curve([100.0, 110.0, 99.0]), [], n_trials=1
+    )
+    expected_volatility = statistics.stdev([0.1, -0.1]) * math.sqrt(252)
+
+    assert metrics["total_return"] == pytest.approx(-0.01)
+    assert metrics["cagr"] == pytest.approx(0.99 ** (252 / 2) - 1.0)
+    assert metrics["volatility"] == pytest.approx(expected_volatility)
+    assert metrics["sharpe"] == pytest.approx(0.0)
+    assert metrics["sortino"] == pytest.approx(0.0)
+
+
+def test_constant_curve_has_no_sharpe_or_sortino():
+    metrics = compute_metrics(
+        equity_curve([100.0] * 5), [], n_trials=1
+    )
+
+    assert metrics["volatility"] == pytest.approx(0.0)
+    assert metrics["sharpe"] is None
+    assert metrics["sortino"] is None
+    assert metrics["total_return"] == pytest.approx(0.0)
+    assert metrics["max_drawdown"] == pytest.approx(0.0)
+
+
+def test_non_finite_equity_returns_none_instead_of_nan():
+    metrics = compute_metrics(
+        equity_curve([100.0, float("inf"), 90.0]), [], n_trials=1
+    )
+
+    for key in (
+        "total_return",
+        "cagr",
+        "volatility",
+        "sharpe",
+        "sortino",
+        "max_drawdown",
+        "win_rate",
+        "turnover",
+        "deflated_sharpe",
+    ):
+        assert metrics[key] is None
+    assert metrics["n_trades"] == 0
 
 
 def test_volatility_sharpe_and_sortino():
@@ -144,11 +190,25 @@ def test_segment_indices_rejects_insufficient_data():
         segment_indices(130, n_splits=5, embargo=5, min_train=120)
 
 
+def test_segment_indices_last_fold_covers_remainder():
+    folds = segment_indices(1003, n_splits=5, embargo=5, min_train=120)
+
+    assert len(folds) == 5
+    assert folds[-1][2] == 1003
+    previous_test_end = 0
+    for _train_end, test_start, test_end in folds:
+        assert test_start >= previous_test_end
+        assert test_end <= 1003
+        previous_test_end = test_end
+
+
 def test_is_oos_split_returns_indices():
     assert is_oos_split(100) == (70, 70)
     assert is_oos_split(100, ratio=0.8) == (80, 80)
     with pytest.raises(ValueError):
         is_oos_split(100, ratio=1.5)
+    with pytest.raises(ValueError):
+        is_oos_split(1)
 
 
 def test_integration_engine_and_metrics():
@@ -170,6 +230,8 @@ def test_integration_engine_and_metrics():
 
     assert set(metrics) == METRIC_KEYS
     assert metrics["n_trades"] == len(result.trades)
+    assert metrics["n_trades"] > 0
+    assert metrics["exposure"] > 0
     assert metrics["max_drawdown"] is not None
     assert metrics["max_drawdown"] >= 0
     for value in metrics.values():

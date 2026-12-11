@@ -184,6 +184,10 @@ def run_backtest(
     """Run an event-driven backtest over ``bars`` (ascending) for ``symbol``."""
     rate = _validate_inputs(bars, config)
 
+    reset = getattr(strategy, "reset", None)
+    if callable(reset):
+        reset()
+
     cash = float(config.initial_cash)
     shares = 0.0
     # Snapshot metadata before the loop so a stateful strategy cannot rewrite
