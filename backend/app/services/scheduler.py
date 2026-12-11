@@ -10,18 +10,24 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy.orm import Session
 
+from app.alerts.service import process_thesis
+from app.alerts.telegram import TelegramNotifier
 from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
 from app.core.config import settings
 from app.data.market import sync_watchlist
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
+from app.models.paper import PaperPosition
+from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
+from app.portfolio.service import latest_prices, mark_and_close
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
 
 DAILY_CYCLE_JOB_ID = "daily_cycle"
 _MAX_SYMBOLS = 3
+_UNSET = object()
 
 # Shared by the scheduled job and the manual endpoint so two cycles can never
 # overlap in the same backend process.
@@ -35,6 +41,32 @@ def _safe_error(exc: Exception) -> str:
     return "unexpected error"
 
 
+def _sync_watchlist_safe(db: Session) -> list:
+    try:
+        return sync_watchlist(db)
+    except Exception:  # noqa: BLE001 - sync must not abort the whole cycle
+        logger.warning("Watchlist sync failed before the daily cycle")
+        return []
+
+
+def _mark_positions(db: Session) -> list:
+    """Mark and close open paper positions using the latest stored prices."""
+    watch_symbols = [
+        row[0] for row in db.query(WatchlistItem.symbol).all()
+    ]
+    open_symbols = [
+        row[0]
+        for row in db.query(PaperPosition.symbol)
+        .filter(PaperPosition.status == "open")
+        .all()
+    ]
+    symbols = sorted(set(watch_symbols) | set(open_symbols))
+    if not symbols:
+        return []
+    prices = latest_prices(db, symbols)
+    return mark_and_close(db, prices)
+
+
 def _analyze_symbols(
     db: Session,
     llm,
@@ -42,13 +74,9 @@ def _analyze_symbols(
     actor: str,
     trigger: str,
     ran_at: str,
+    sync_results: list,
+    notifier,
 ) -> dict:
-    try:
-        sync_results = sync_watchlist(db)
-    except Exception:  # noqa: BLE001 - sync must not abort the whole cycle
-        logger.warning("Watchlist sync failed before the daily cycle")
-        sync_results = []
-
     symbols = [
         row[0]
         for row in db.query(WatchlistItem.symbol)
@@ -61,10 +89,18 @@ def _analyze_symbols(
     for symbol in symbols:
         try:
             thesis = run_analysis(db, symbol, llm)
+            row = db.get(Thesis, thesis.thesis_id)
+            processed = process_thesis(db, row, notifier=notifier)
+            signal = processed["signal"]
+            position = processed["position"]
             detail = {
                 "symbol": symbol,
                 "thesis_id": thesis.thesis_id,
                 "gate_status": thesis.gate_status,
+                "signal_id": signal.id if signal is not None else None,
+                "position_id": (
+                    position.id if position is not None else None
+                ),
                 "error": None,
             }
         except Exception as exc:  # noqa: BLE001 - one symbol must not abort
@@ -72,6 +108,8 @@ def _analyze_symbols(
                 "symbol": symbol,
                 "thesis_id": None,
                 "gate_status": None,
+                "signal_id": None,
+                "position_id": None,
                 "error": _safe_error(exc),
             }
         record_audit(db, actor=actor, action="cycle.run", detail=detail)
@@ -97,41 +135,60 @@ def run_daily_cycle(
     actor: str = "scheduler",
     trigger: str = "scheduled",
     llm=None,
+    notifier=_UNSET,
 ) -> dict:
-    """Sync the watchlist, analyze up to three symbols and audit the outcome."""
+    """Mark paper positions, sync, analyze and process up to three symbols."""
     ran_at = datetime.now(UTC).isoformat()
+    sync_results = _sync_watchlist_safe(db)
+    _mark_positions(db)
 
-    if llm is None:
-        try:
-            client = LLMClient.from_settings(db)
-        except LLMNotConfigured:
-            detail = {
-                "ran_at": ran_at,
-                "trigger": trigger,
-                "reason": "llm_not_configured",
-            }
-            record_audit(
-                db, actor=actor, action="cycle.skipped", detail=detail
-            )
-            return {
-                **detail,
-                "status": "skipped",
-                "symbols": [],
-                "analyzed": 0,
-                "errors": 0,
-            }
-        with client as active:
-            return _analyze_symbols(
-                db,
-                active,
-                actor=actor,
-                trigger=trigger,
-                ran_at=ran_at,
-            )
+    owns_notifier = notifier is _UNSET
+    if owns_notifier:
+        notifier = TelegramNotifier.from_settings(db)
 
-    return _analyze_symbols(
-        db, llm, actor=actor, trigger=trigger, ran_at=ran_at
-    )
+    try:
+        if llm is None:
+            try:
+                client = LLMClient.from_settings(db)
+            except LLMNotConfigured:
+                detail = {
+                    "ran_at": ran_at,
+                    "trigger": trigger,
+                    "reason": "llm_not_configured",
+                }
+                record_audit(
+                    db, actor=actor, action="cycle.skipped", detail=detail
+                )
+                return {
+                    **detail,
+                    "status": "skipped",
+                    "symbols": [],
+                    "analyzed": 0,
+                    "errors": 0,
+                }
+            with client as active:
+                return _analyze_symbols(
+                    db,
+                    active,
+                    actor=actor,
+                    trigger=trigger,
+                    ran_at=ran_at,
+                    sync_results=sync_results,
+                    notifier=notifier,
+                )
+
+        return _analyze_symbols(
+            db,
+            llm,
+            actor=actor,
+            trigger=trigger,
+            ran_at=ran_at,
+            sync_results=sync_results,
+            notifier=notifier,
+        )
+    finally:
+        if owns_notifier and notifier is not None:
+            notifier.close()
 
 
 def _scheduled_cycle() -> None:

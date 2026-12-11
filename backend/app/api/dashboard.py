@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models.audit import AuditEvent
+from app.models.notification import Notification
 from app.models.user import User
 from app.models.watchlist import WatchlistItem
 from app.services.scheduler import DAILY_CYCLE_JOB_ID, cycle_lock, run_daily_cycle
@@ -96,13 +97,39 @@ def get_summary(
     except SQLAlchemyError:
         logger.exception("Could not count the watchlist for the dashboard")
 
+    alerts_today = 0
+    unread_alerts = 0
+    try:
+        today = datetime.now(UTC).date()
+        start = datetime.combine(today, datetime.min.time())
+        end = start + timedelta(days=1)
+        alerts_today = (
+            db.query(Notification)
+            .filter(
+                Notification.created_at >= start,
+                Notification.created_at < end,
+            )
+            .count()
+        )
+        unread_alerts = (
+            db.query(Notification)
+            .filter(
+                Notification.channel == "inapp",
+                Notification.read_at.is_(None),
+            )
+            .count()
+        )
+    except SQLAlchemyError:
+        logger.exception("Could not count alerts for the dashboard")
+
     return {
         "api": "ok",
         "llm_configured": llm_configured(provider, base_url, model, api_key),
         "telegram_configured": bool(telegram_token and telegram_chat_id),
         "watchlist_count": watchlist_count,
         "last_cycle_at": _last_cycle_at(last_cycle),
-        "alerts_today": 0,
+        "alerts_today": alerts_today,
+        "unread_alerts": unread_alerts,
         "next_run_at": next_run_at,
     }
 

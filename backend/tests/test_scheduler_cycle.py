@@ -166,7 +166,15 @@ def test_cycle_analyzes_three_and_isolates_one_failure(
     assert len(audits) == 3
     details = [json.loads(row.detail_json) for row in audits]
     assert all(
-        set(item) == {"symbol", "thesis_id", "gate_status", "error"}
+        set(item)
+        == {
+            "symbol",
+            "thesis_id",
+            "gate_status",
+            "signal_id",
+            "position_id",
+            "error",
+        }
         for item in details
     )
     assert any(item["error"] == "LLM timeout" for item in details)

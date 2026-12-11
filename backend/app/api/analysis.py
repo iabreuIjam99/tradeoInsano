@@ -11,11 +11,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.alerts.service import process_thesis
+from app.alerts.telegram import TelegramNotifier
 from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
 from app.api.deps import get_current_user, get_db
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
 from app.models.backtest import BacktestRun
+from app.models.paper import PaperPosition
+from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.user import User
 from app.services.audit import record_audit
@@ -43,6 +47,16 @@ def get_llm(db: Session = Depends(get_db)) -> Iterator[LLMClient]:
         yield llm
     finally:
         llm.close()
+
+
+def get_notifier(db: Session = Depends(get_db)):
+    """Yield the Telegram notifier (or None) and close it in finally."""
+    notifier = TelegramNotifier.from_settings(db)
+    try:
+        yield notifier
+    finally:
+        if notifier is not None:
+            notifier.close()
 
 
 def _json_obj(raw: str | None) -> dict:
@@ -130,12 +144,62 @@ def _summary(row: Thesis) -> dict:
     }
 
 
+def _signal_payload(row: Signal) -> dict:
+    return {
+        "id": row.id,
+        "thesis_id": row.thesis_id,
+        "symbol": row.symbol,
+        "action": row.action,
+        "entry": row.entry,
+        "stop": row.stop,
+        "target": row.target,
+        "confidence": row.confidence,
+        "size_qty": row.size_qty,
+        "risk_dollars": row.risk_dollars,
+        "dedupe_key": row.dedupe_key,
+        "status": row.status,
+        "created_at": _as_utc_iso(row.created_at),
+    }
+
+
+def _position_payload(row: PaperPosition) -> dict:
+    return {
+        "id": row.id,
+        "symbol": row.symbol,
+        "quantity": row.quantity,
+        "entry_price": row.entry_price,
+        "stop": row.stop,
+        "target": row.target,
+        "thesis_id": row.thesis_id,
+        "signal_id": row.signal_id,
+        "status": row.status,
+        "entry_date": (
+            row.entry_date.isoformat() if row.entry_date else None
+        ),
+    }
+
+
+def _notification_payload(row) -> dict:
+    return {
+        "id": row.id,
+        "signal_id": row.signal_id,
+        "channel": row.channel,
+        "title": row.title,
+        "body": row.body,
+        "priority": row.priority,
+        "status": row.status,
+        "created_at": _as_utc_iso(row.created_at),
+        "read_at": _as_utc_iso(row.read_at),
+    }
+
+
 @router.post("/run")
 def run_analysis_endpoint(
     body: RunIn,
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     llm: LLMClient = Depends(get_llm),
+    notifier=Depends(get_notifier),
 ) -> dict:
     symbol = body.symbol.strip().upper()
     if not symbol:
@@ -172,7 +236,21 @@ def run_analysis_endpoint(
     row = db.get(Thesis, result.thesis_id)
     if row is None:
         raise HTTPException(status_code=502, detail="Analysis failed")
+    processed = process_thesis(db, row, notifier=notifier)
+    signal = processed["signal"]
+    position = processed["position"]
+    notifications = processed["notifications"]
+
     detail = _detail(row)
+    detail["signal"] = (
+        _signal_payload(signal) if signal is not None else None
+    )
+    detail["position"] = (
+        _position_payload(position) if position is not None else None
+    )
+    detail["notifications"] = [
+        _notification_payload(item) for item in notifications
+    ]
     record_audit(
         db,
         actor=h.username,
@@ -182,8 +260,20 @@ def run_analysis_endpoint(
             "symbol": row.symbol,
             "action": row.action,
             "gate_status": row.gate_status,
+            "signal_id": signal.id if signal is not None else None,
         },
     )
+    if signal is not None:
+        record_audit(
+            db,
+            actor=h.username,
+            action="signal.created",
+            detail={
+                "signal_id": signal.id,
+                "thesis_id": row.id,
+                "symbol": signal.symbol,
+            },
+        )
     return detail
 
 

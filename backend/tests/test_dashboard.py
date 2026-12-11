@@ -28,6 +28,7 @@ def test_dashboard_summary(client):
         "watchlist_count": 0,
         "last_cycle_at": None,
         "alerts_today": 0,
+        "unread_alerts": 0,
         "next_run_at": None,
     }
 
@@ -138,6 +139,7 @@ def test_summary_survives_partial_schema(client, monkeypatch):
         "watchlist_count": 0,
         "last_cycle_at": None,
         "alerts_today": 0,
+        "unread_alerts": 0,
         "next_run_at": None,
     }
 

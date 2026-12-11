@@ -60,10 +60,13 @@ def create_app() -> FastAPI:
         LLMNotConfigured, _llm_not_configured_handler
     )
 
+    from app.api import alerts as alerts_router
     from app.api import analysis, audit, auth, dashboard, health
     from app.api import backtest as backtest_router
     from app.api import market as market_router
+    from app.api import portfolio as portfolio_router
     from app.api import settings as settings_router
+    from app.api import signals as signals_router
     from app.api import watchlist as watchlist_router
 
     app.include_router(health.router, prefix="/api")
@@ -76,6 +79,9 @@ def create_app() -> FastAPI:
     app.include_router(backtest_router.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
     app.include_router(analysis.alias_router, prefix="/api")
+    app.include_router(portfolio_router.router, prefix="/api")
+    app.include_router(signals_router.router, prefix="/api")
+    app.include_router(alerts_router.router, prefix="/api")
     app.include_router(audit.router)
 
     return app
