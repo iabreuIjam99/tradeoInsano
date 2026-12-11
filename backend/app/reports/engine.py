@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import math
-from datetime import date, datetime, timedelta
+import threading
+from datetime import UTC, date, datetime, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.alerts.telegram import TelegramNotifier
@@ -26,6 +28,24 @@ from app.reports.snapshots import snapshot_equity
 logger = logging.getLogger(__name__)
 
 _KINDS = {"daily", "weekly"}
+_REPORT_NOTIFY_LOCK = threading.Lock()
+
+
+def _count_alerts(db, start: date, end: date) -> int:
+    """Count alert events (in-app signal notifications), not report rows."""
+    lower, upper = _local_range(start, end)
+    value = (
+        db.query(func.count(func.distinct(Notification.signal_id)))
+        .filter(
+            Notification.channel == "inapp",
+            Notification.signal_id > 0,
+            ~Notification.dedupe_key.like("report:%"),
+            Notification.created_at >= lower,
+            Notification.created_at < upper,
+        )
+        .scalar()
+    )
+    return int(value or 0)
 
 
 def _as_float(value: object) -> float | None:
@@ -139,61 +159,77 @@ def _body(summary: dict, spy_reason: str | None) -> str:
 
 
 def _notify_report(db, report: Report, notifier) -> None:
-    inapp_key = f"report:inapp:{report.kind}:{report.period_end.isoformat()}"
-    rows: list[Notification] = []
-    if (
-        db.query(Notification)
-        .filter(Notification.dedupe_key == inapp_key)
-        .first()
-        is None
-    ):
-        inapp = Notification(
-            signal_id=0,
-            channel="inapp",
-            title=f"Reporte {report.kind} {report.period_end.isoformat()}",
-            body=report.body_text,
-            priority="normal",
-            dedupe_key=inapp_key,
-            status="sent",
+    title_kind = "diario" if report.kind == "daily" else "semanal"
+    title = f"Reporte {title_kind} {report.period_end.isoformat()}"
+    with _REPORT_NOTIFY_LOCK:
+        pending: list[Notification] = []
+        inapp_key = (
+            f"report:inapp:{report.kind}:{report.period_end.isoformat()}"
         )
-        db.add(inapp)
-        rows.append(inapp)
-
-    if notifier is not None:
-        telegram_key = (
-            f"report:telegram:{report.kind}:"
-            f"{report.period_end.isoformat()}"
-        )
+        inapp: Notification | None = None
         if (
             db.query(Notification)
-            .filter(Notification.dedupe_key == telegram_key)
+            .filter(Notification.dedupe_key == inapp_key)
             .first()
             is None
         ):
-            status = "sent"
-            try:
-                notifier.send(report.body_text)
-            except Exception:
-                logger.warning("Telegram report notification failed")
-                status = "failed"
-            telegram = Notification(
+            inapp = Notification(
                 signal_id=0,
-                channel="telegram",
-                title=f"Reporte {report.kind} {report.period_end.isoformat()}",
+                channel="inapp",
+                title=title,
                 body=report.body_text,
                 priority="normal",
-                dedupe_key=telegram_key,
-                status=status,
+                dedupe_key=inapp_key,
+                status="pending",
             )
-            db.add(telegram)
-            rows.append(telegram)
+            db.add(inapp)
+            pending.append(inapp)
 
-    if rows:
+        telegram: Notification | None = None
+        if notifier is not None:
+            telegram_key = (
+                f"report:telegram:{report.kind}:"
+                f"{report.period_end.isoformat()}"
+            )
+            if (
+                db.query(Notification)
+                .filter(Notification.dedupe_key == telegram_key)
+                .first()
+                is None
+            ):
+                telegram = Notification(
+                    signal_id=0,
+                    channel="telegram",
+                    title=title,
+                    body=report.body_text,
+                    priority="normal",
+                    dedupe_key=telegram_key,
+                    status="pending",
+                )
+                db.add(telegram)
+                pending.append(telegram)
+
+        if not pending:
+            return
+
         try:
             db.commit()
         except IntegrityError:
             # Another process inserted the same channel row first.
             db.rollback()
+            return
+
+        if inapp is not None:
+            inapp.status = "sent"
+        if telegram is not None:
+            try:
+                notifier.send(report.body_text)
+            except Exception:
+                logger.warning("Telegram report notification failed")
+                telegram.status = "failed"
+            else:
+                telegram.status = "sent"
+        db.commit()
 
 
 def _dispatch_report(db, report: Report, notifier) -> None:
@@ -214,6 +250,9 @@ def report_to_dict(report: Report) -> dict:
         summary = json.loads(report.summary_json)
     except (TypeError, ValueError):
         summary = {}
+    created_at = report.created_at
+    if created_at is not None and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
     return {
         "id": report.id,
         "kind": report.kind,
@@ -222,9 +261,7 @@ def report_to_dict(report: Report) -> dict:
         "summary": summary if isinstance(summary, dict) else {},
         "body": report.body_text,
         "created_at": (
-            report.created_at.isoformat()
-            if report.created_at is not None
-            else None
+            created_at.isoformat() if created_at is not None else None
         ),
     }
 
@@ -257,6 +294,12 @@ def generate_report(
     start_snapshot = snapshot_equity(
         db, as_of=start - timedelta(days=1)
     )
+    equity_start_date = (
+        start_snapshot.date if start_snapshot is not None else None
+    )
+    equity_end_date = (
+        end_snapshot.date if end_snapshot is not None else None
+    )
     equity_end = (
         end_snapshot.equity
         if end_snapshot is not None
@@ -279,16 +322,25 @@ def generate_report(
     )
     pnl = equity_end - equity_start
 
-    spy_start = _close_on_or_before(
-        db, "SPY", start - timedelta(days=1)
-    )
-    spy_end = _close_on_or_before(db, "SPY", end)
     spy_reason = None
-    if spy_start is None or spy_end is None:
+    if equity_start_date is None or equity_end_date is None:
+        spy_start = None
+        spy_end = None
         spy_return = None
-        spy_reason = "sin barras SPY para inicio/fin"
+        spy_reason = "sin snapshots para alinear SPY"
     else:
-        spy_return = spy_end / spy_start - 1.0
+        spy_start = _close_on_or_before(db, "SPY", equity_start_date)
+        spy_end = _close_on_or_before(db, "SPY", equity_end_date)
+        if spy_start is None or spy_end is None:
+            spy_return = None
+            spy_reason = "sin barras SPY en fechas alineadas"
+        else:
+            spy_return = spy_end / spy_start - 1.0
+    spy_as_of = (
+        equity_end_date.isoformat()
+        if equity_end_date is not None
+        else None
+    )
     alpha = (
         return_pct - spy_return
         if return_pct is not None and spy_return is not None
@@ -310,7 +362,7 @@ def generate_report(
 
     signals = _count_between(db, Signal, start, end)
     theses = _count_between(db, Thesis, start, end)
-    alerts = _count_between(db, Notification, start, end)
+    alerts = _count_alerts(db, start, end)
     open_positions = (
         db.query(PaperPosition)
         .filter(PaperPosition.status == "open")
@@ -324,6 +376,17 @@ def generate_report(
         "period_end": end.isoformat(),
         "equity_start": equity_start,
         "equity_end": equity_end,
+        "equity_start_date": (
+            equity_start_date.isoformat()
+            if equity_start_date is not None
+            else None
+        ),
+        "equity_end_date": (
+            equity_end_date.isoformat()
+            if equity_end_date is not None
+            else None
+        ),
+        "spy_as_of": spy_as_of,
         "return_pct": return_pct,
         "pnl": pnl,
         "spy_return_pct": spy_return,

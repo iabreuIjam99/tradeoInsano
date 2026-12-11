@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date
+from datetime import UTC, date
 
 from app.core.timeutils import local_day_range_utc
 from app.models.paper import PaperPosition
@@ -46,6 +46,16 @@ def _date(value: date | None) -> str:
 
 def _number(value: object) -> str:
     return "" if value is None else str(value)
+
+
+def _datetime(value: object) -> str:
+    if value is None:
+        return ""
+    if not hasattr(value, "isoformat"):
+        return str(value)
+    if getattr(value, "tzinfo", None) is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
 
 
 def _writer() -> tuple[io.StringIO, csv.writer]:
@@ -119,11 +129,7 @@ def export_signals_csv(
                 _number(row.size_qty),
                 _number(row.risk_dollars),
                 row.status,
-                (
-                    row.created_at.isoformat()
-                    if row.created_at is not None
-                    else ""
-                ),
+                _datetime(row.created_at),
             )
         )
     return buffer.getvalue()

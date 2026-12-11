@@ -11,8 +11,10 @@ from contextlib import ExitStack
 from datetime import date
 
 from app.alerts.telegram import TelegramNotifier
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, init_db
+from app.core.timeutils import today_local
 from app.reports.engine import generate_report
+from app.services.audit import record_audit
 
 _KINDS = ("daily", "weekly")
 
@@ -40,9 +42,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.as_of is not None and args.as_of > today_local():
+        print(
+            "Error: --as-of no puede ser una fecha futura",
+            file=sys.stderr,
+        )
+        return 1
     db = None
     with ExitStack() as stack:
         try:
+            init_db()
             db = SessionLocal()
             if db is None:
                 raise RuntimeError("database session unavailable")
@@ -58,6 +67,16 @@ def main(argv: list[str] | None = None) -> int:
                 as_of=args.as_of,
                 send=args.send,
                 notifier=notifier,
+            )
+            record_audit(
+                db,
+                actor="cli",
+                action="report.generated",
+                detail={
+                    "kind": report.kind,
+                    "period_end": report.period_end.isoformat(),
+                    "id": report.id,
+                },
             )
             try:
                 summary = json.loads(report.summary_json)

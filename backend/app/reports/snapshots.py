@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.timeutils import today_local
 from app.models.equity_snapshot import EquitySnapshot
 from app.models.paper import PaperPosition
+from app.models.report import Report
 from app.portfolio.service import latest_prices, portfolio_snapshot
 
 
@@ -39,6 +40,20 @@ def snapshot_equity(
         target = today
 
     if target >= today:
+        frozen = (
+            db.query(Report)
+            .filter(Report.kind == "daily", Report.period_end == today)
+            .first()
+        )
+        if frozen is not None:
+            existing = (
+                db.query(EquitySnapshot)
+                .filter(EquitySnapshot.date == today)
+                .first()
+            )
+            if existing is not None:
+                return existing
+
         marked = (
             prices
             if prices is not None

@@ -8,6 +8,7 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -108,21 +109,28 @@ def get_summary(
         local_end = local_start + timedelta(days=1)
         start = local_start.astimezone(UTC).replace(tzinfo=None)
         end = local_end.astimezone(UTC).replace(tzinfo=None)
-        alerts_today = (
-            db.query(Notification)
+        alerts_today = int(
+            db.query(func.count(func.distinct(Notification.signal_id)))
             .filter(
+                Notification.channel == "inapp",
+                Notification.signal_id > 0,
+                ~Notification.dedupe_key.like("report:%"),
                 Notification.created_at >= start,
                 Notification.created_at < end,
             )
-            .count()
+            .scalar()
+            or 0
         )
-        unread_alerts = (
-            db.query(Notification)
+        unread_alerts = int(
+            db.query(func.count(func.distinct(Notification.signal_id)))
             .filter(
                 Notification.channel == "inapp",
+                Notification.signal_id > 0,
+                ~Notification.dedupe_key.like("report:%"),
                 Notification.read_at.is_(None),
             )
-            .count()
+            .scalar()
+            or 0
         )
     except SQLAlchemyError:
         logger.exception("Could not count alerts for the dashboard")

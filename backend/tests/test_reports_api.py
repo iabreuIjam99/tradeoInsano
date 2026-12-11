@@ -13,6 +13,7 @@ import pytest
 from app.core.timeutils import today_local
 from app.models.audit import AuditEvent
 from app.models.bar import Bar
+from app.models.equity_snapshot import EquitySnapshot
 from app.models.paper import PaperPosition
 from app.models.report import Report
 from app.models.signal import Signal
@@ -96,6 +97,15 @@ def test_generate_list_detail_and_csv(client, db):
     day = today_local()
     add_bar(db, "SPY", day - timedelta(days=1), 100.0)
     add_bar(db, "SPY", day, 101.0)
+    db.add(
+        EquitySnapshot(
+            date=day - timedelta(days=1),
+            cash=10_000.0,
+            equity=10_000.0,
+            pnl_total=0.0,
+        )
+    )
+    db.commit()
     add_closed(db, day)
     add_signal(db, day)
 

@@ -18,7 +18,7 @@ from app.models.paper import PaperPosition
 from app.models.report import Report
 from app.models.signal import Signal
 from app.models.thesis import Thesis
-from app.portfolio.service import get_account
+from app.portfolio.service import get_account, reset_portfolio
 from app.reports.engine import generate_report, report_to_dict
 from app.reports.snapshots import snapshot_equity
 
@@ -379,6 +379,120 @@ def test_report_counts_include_range_boundaries(client, db_session):
     assert summary["signals"] == 1
 
 
+def test_report_alerts_count_events_not_notification_rows(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, start, 10_000.0)
+    add_snapshot(db_session, end, 10_100.0)
+    signal = Signal(
+        thesis_id=1,
+        symbol="AAPL",
+        action="buy",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        confidence=0.7,
+        size_qty=1.0,
+        risk_dollars=10.0,
+        dedupe_key="AAPL:buy:alert-count",
+        status="created",
+        created_at=datetime(2025, 1, 2, 12, 0, tzinfo=UTC),
+    )
+    db_session.add(signal)
+    db_session.commit()
+    db_session.refresh(signal)
+    db_session.add_all(
+        [
+            Notification(
+                signal_id=signal.id,
+                channel="inapp",
+                title="in",
+                body="b",
+                dedupe_key="inapp:alert-count",
+                created_at=datetime(2025, 1, 2, 12, 0, tzinfo=UTC),
+            ),
+            Notification(
+                signal_id=signal.id,
+                channel="telegram",
+                title="tg",
+                body="b",
+                dedupe_key="telegram:alert-count",
+                created_at=datetime(2025, 1, 2, 12, 0, tzinfo=UTC),
+            ),
+        ]
+    )
+    db_session.commit()
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["alerts"] == 1
+
+
+def test_report_notifications_do_not_count_as_alerts(client, db_session):
+    today = today_local()
+    add_snapshot(db_session, today - timedelta(days=1), 10_000.0)
+    notifier = FakeNotifier()
+
+    daily = generate_report(
+        db_session, "daily", as_of=today, send=True, notifier=notifier
+    )
+    weekly = generate_report(
+        db_session, "weekly", as_of=today, send=True, notifier=notifier
+    )
+
+    assert json.loads(daily.summary_json)["alerts"] == 0
+    assert json.loads(weekly.summary_json)["alerts"] == 0
+
+
+def test_report_uses_actual_snapshot_dates_for_spy(client, db_session):
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, end, 10_100.0)
+    add_bar(db_session, "SPY", end - timedelta(days=1), 100.0)
+    add_bar(db_session, "SPY", end, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["equity_start_date"] is None
+    assert summary["equity_end_date"] == end.isoformat()
+    assert summary["spy_as_of"] == end.isoformat()
+    assert summary["spy_return_pct"] is None
+    assert summary["alpha_pct"] is None
+    assert "sin snapshots" in report.body_text
+
+
+def test_snapshot_freezes_after_daily_report(client, db_session):
+    today = today_local()
+    account = get_account(db_session)
+    account.cash = 10_000.0
+    db_session.commit()
+    first = snapshot_equity(db_session)
+    generate_report(db_session, "daily", as_of=today)
+    account.cash = 11_000.0
+    db_session.commit()
+
+    frozen = snapshot_equity(db_session)
+
+    assert first is not None and frozen is not None
+    assert frozen.id == first.id
+    assert frozen.equity == 10_000.0
+
+
+def test_reset_removes_snapshots_and_reports(client, db_session):
+    yesterday = today_local() - timedelta(days=1)
+    add_snapshot(db_session, yesterday, 10_500.0)
+    reset_portfolio(db_session, 10_000.0)
+
+    report = generate_report(db_session, "daily")
+    summary = json.loads(report.summary_json)
+
+    assert db_session.query(EquitySnapshot).count() == 1
+    assert db_session.query(Report).count() == 1
+    assert summary["equity_start"] == 10_000.0
+    assert summary["pnl"] == pytest.approx(0.0)
+
+
 def test_report_idempotent_same_day(client, db_session):
     start = date(2025, 1, 1)
     end = date(2025, 1, 2)
@@ -391,6 +505,7 @@ def test_report_idempotent_same_day(client, db_session):
     assert second.id == first.id
     assert db_session.query(Report).count() == 1
     assert report_to_dict(first)["kind"] == "daily"
+    assert report_to_dict(first)["created_at"].endswith("+00:00")
     assert report_to_dict(first)["summary"]["return_pct"] == pytest.approx(0.01)
 
 
@@ -413,6 +528,7 @@ def test_report_send_fake_notifier(client, db_session):
     by_channel = {row.channel: row for row in notifications}
     assert by_channel["inapp"].status == "sent"
     assert by_channel["telegram"].status == "sent"
+    assert by_channel["telegram"].title.startswith("Reporte diario")
     assert notifier.sent and report.body_text in notifier.sent[0]
     assert notifier.closed is False
 

@@ -143,7 +143,10 @@ def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
     try:
         snapshot_equity(db)
     except Exception:  # noqa: BLE001 - reporting must not abort the cycle
-        logger.warning("Could not snapshot equity after the daily cycle")
+        logger.warning(
+            "Could not snapshot equity after the daily cycle",
+            exc_info=True,
+        )
 
     kinds = ["daily"]
     if today_local().weekday() == 4:
@@ -155,7 +158,7 @@ def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
                 db, kind, send=True, notifier=notifier
             )
         except Exception:  # noqa: BLE001 - one report must not abort
-            logger.warning("Could not generate %s report", kind)
+            logger.warning("Could not generate %s report", kind, exc_info=True)
             continue
         record_audit(
             db,

@@ -27,6 +27,16 @@ class Base(DeclarativeBase):
     pass
 
 
+def init_db() -> None:
+    """Register models, create missing tables and apply small schema upgrades."""
+    import app.models  # noqa: F401  (register every table before create_all)
+
+    Base.metadata.create_all(bind=engine)
+    from app.core.schema import ensure_schema
+
+    ensure_schema(engine)
+
+
 def get_db():
     db = SessionLocal()
     try:

@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401  (register every table before create_all)
 from app.core.config import settings
-from app.core.db import Base, engine
-from app.core.schema import ensure_schema
+from app.core.db import init_db
 from app.llm.client import LLMNotConfigured
 from app.services.scheduler import build_scheduler
 
@@ -25,8 +24,7 @@ async def _llm_not_configured_handler(request, exc):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=engine)
-    ensure_schema(engine)
+    init_db()
 
     scheduler = None
     if os.environ.get("TRADEO_ENABLE_SCHEDULER", "1") != "0":

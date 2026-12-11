@@ -15,7 +15,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.timeutils import today_local
 from app.models.bar import Bar
+from app.models.equity_snapshot import EquitySnapshot
 from app.models.paper import PaperAccount, PaperPosition
+from app.models.report import Report
 from app.services.secrets_store import SecretsStore
 
 _DEFAULTS = {
@@ -467,6 +469,8 @@ def reset_portfolio(db, initial_cash: float) -> PaperAccount:
         raise ValueError("initial_cash must be finite and > 0")
     account = get_account(db)
     db.query(PaperPosition).delete()
+    db.query(EquitySnapshot).delete()
+    db.query(Report).delete()
     account.initial_cash = value
     account.cash = value
     db.commit()

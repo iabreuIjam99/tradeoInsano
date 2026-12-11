@@ -8,7 +8,11 @@ import json
 from datetime import date, datetime, timedelta
 
 import pytest
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import sessionmaker
 
+import app.core.db as core_db
+from app.core.timeutils import today_local
 from app.models.paper import PaperPosition
 from app.models.report import Report
 from app.models.signal import Signal
@@ -130,6 +134,7 @@ def test_signals_csv(db_session):
     assert rows[1][8] == "2.5"
     assert rows[1][9] == "25.0"
     assert rows[1][11].startswith("2025-01-03T12:00:00")
+    assert rows[1][11].endswith("+00:00")
     assert "$" not in text
 
 
@@ -202,3 +207,35 @@ def test_cli_generates_report(db_session, monkeypatch, capsys):
     assert code == 0
     assert db_session.query(Report).count() == 1
     assert "Reporte daily" in capsys.readouterr().out
+
+
+def test_cli_initializes_missing_schema(tmp_path, monkeypatch):
+    db_path = tmp_path / "cli.db"
+    temp_engine = create_engine(f"sqlite:///{db_path.as_posix()}")
+    session_factory = sessionmaker(bind=temp_engine)
+    monkeypatch.setattr(core_db, "engine", temp_engine)
+    monkeypatch.setattr(cli, "SessionLocal", session_factory)
+
+    code = cli.main(["report", "--kind", "daily"])
+
+    assert code == 0
+    assert inspect(temp_engine).has_table("reports")
+    with session_factory() as session:
+        assert session.query(Report).count() == 1
+
+
+def test_cli_rejects_future_as_of(monkeypatch, capsys):
+    future = today_local() + timedelta(days=3)
+    monkeypatch.setattr(
+        cli,
+        "init_db",
+        lambda: (_ for _ in ()).throw(AssertionError("must not init")),
+    )
+
+    code = cli.main(
+        ["report", "--kind", "daily", "--as-of", future.isoformat()]
+    )
+
+    assert code == 1
+    assert "futura" in capsys.readouterr().err
+
