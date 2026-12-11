@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -65,6 +66,17 @@ def _as_utc_iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value.isoformat()
+
+
+def _json_safe(value: object) -> object:
+    """Recursively replace non-finite floats with None for strict JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def _load_bars(db: Session, symbol: str) -> list[dict]:
@@ -225,6 +237,11 @@ def run_new_backtest(
 
     benchmark = None
     spy_bars = _load_bars(db, "SPY")
+    first_date = bars[0]["date"]
+    last_date = bars[-1]["date"]
+    spy_bars = [
+        bar for bar in spy_bars if first_date <= bar["date"] <= last_date
+    ]
     if len(spy_bars) >= 2:
         try:
             spy_result = run_backtest(
@@ -241,25 +258,36 @@ def run_new_backtest(
         except ValueError:
             benchmark = None
 
+    safe_metrics = _json_safe(
+        {
+            "metrics": metrics,
+            "is_metrics": is_metrics,
+            "oos_metrics": oos_metrics,
+        }
+    )
+    safe_segments = _json_safe(segments)
+    safe_equity = _json_safe(_equity_payload(equity))
+    safe_benchmark = _json_safe(benchmark)
     row = BacktestRun(
         symbol=symbol,
         strategy=body.strategy,
-        params_json=json.dumps(params, sort_keys=True, default=str),
+        params_json=json.dumps(
+            _json_safe(params), sort_keys=True, allow_nan=False, default=str
+        ),
         initial_cash=float(config.initial_cash),
         data_hash=result.data_hash,
         metrics_json=json.dumps(
-            {
-                "metrics": metrics,
-                "is_metrics": is_metrics,
-                "oos_metrics": oos_metrics,
-            },
-            default=str,
+            safe_metrics, allow_nan=False, default=str
         ),
-        segments_json=json.dumps(segments, default=str),
-        equity_json=json.dumps(_equity_payload(equity), default=str),
+        segments_json=json.dumps(
+            safe_segments, allow_nan=False, default=str
+        ),
+        equity_json=json.dumps(
+            safe_equity, allow_nan=False, default=str
+        ),
         benchmark_json=(
-            json.dumps(benchmark, default=str)
-            if benchmark is not None
+            json.dumps(safe_benchmark, allow_nan=False, default=str)
+            if safe_benchmark is not None
             else None
         ),
     )
