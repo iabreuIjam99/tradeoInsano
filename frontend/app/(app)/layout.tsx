@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getToken } from "@/lib/auth";
-import { Sidebar } from "@/components/sidebar";
+import { NAV_ITEMS, Sidebar } from "@/components/sidebar";
 import { Menu, X } from "lucide-react";
 
 export default function AppLayout({
@@ -101,20 +101,16 @@ export default function AppLayout({
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto px-4 space-y-1">
-              <Link
-                href="/dashboard"
-                onClick={() => setDrawerOpen(false)}
-                className="block px-3 py-2 rounded-lg text-sm font-medium text-tradeo-text hover:bg-[#151519] focus-visible:ring-1 focus-visible:ring-tradeo-accent"
-              >
-                Dashboard
-              </Link>
-              <Link
-                href="/settings"
-                onClick={() => setDrawerOpen(false)}
-                className="block px-3 py-2 rounded-lg text-sm font-medium text-tradeo-text hover:bg-[#151519] focus-visible:ring-1 focus-visible:ring-tradeo-accent"
-              >
-                Configuración
-              </Link>
+              {NAV_ITEMS.filter((item) => item.href).map((item) => (
+                <Link
+                  key={item.key}
+                  href={item.href as string}
+                  onClick={() => setDrawerOpen(false)}
+                  className="block px-3 py-2 rounded-lg text-sm font-medium text-tradeo-text hover:bg-[#151519] focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+                >
+                  {item.label}
+                </Link>
+              ))}
             </nav>
           </aside>
         </div>

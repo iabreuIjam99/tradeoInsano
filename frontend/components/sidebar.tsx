@@ -34,6 +34,9 @@ const ITEMS: NavItem[] = [
   { key: "configuracion", label: "Configuración", href: "/settings", icon: Settings },
 ];
 
+// Shared with the mobile drawer so desktop and mobile never drift apart.
+export const NAV_ITEMS = ITEMS;
+
 export function Sidebar() {
   const pathname = usePathname();
 

@@ -45,6 +45,7 @@ interface Metrics {
   sortino?: number | null;
   max_drawdown?: number | null;
   win_rate?: number | null;
+  positive_days?: number | null;
   exposure?: number | null;
   turnover?: number | null;
   n_trades?: number | null;
@@ -68,6 +69,8 @@ interface EquityPoint {
 
 interface Benchmark {
   strategy: string;
+  max_position_pct?: number;
+  rebalance_threshold_pct?: number;
   metrics: Metrics;
 }
 
@@ -81,6 +84,9 @@ interface RunDetail {
   initial_cash: number;
   data_hash: string;
   created_at: string | null;
+  config?: Record<string, number | null>;
+  n_trials?: number | null;
+  engine_version?: string | null;
   metrics: Metrics;
   is_metrics: Metrics;
   oos_metrics: Metrics;
@@ -133,6 +139,12 @@ function localizeBacktestError(message: string): string {
   );
   if (notEnough) {
     return `No hay datos suficientes para ${notEnough[1]} (se necesitan ${notEnough[2]} velas).`;
+  }
+  const warmup = message.match(
+    /^Not enough bars for (\S+): (\S+) needs at least (\d+) bars to cover its warmup$/,
+  );
+  if (warmup) {
+    return `${warmup[1]}: la estrategia ${warmup[2]} necesita al menos ${warmup[3]} velas para cubrir su warmup.`;
   }
   if (message === "Backtest run not found") {
     return "La ejecución ya no existe.";
@@ -513,8 +525,10 @@ function RunResults({
   const label = labelFor(strategies, detail.strategy);
   const params = detail.params ?? {};
   const metrics = detail.metrics ?? {};
+  const config = detail.config ?? {};
   const benchmarkMetrics = detail.benchmark?.metrics;
   const lastEquity = equity[equity.length - 1]?.equity;
+  const hasConfig = Object.keys(config).length > 0;
 
   return (
     <>
@@ -529,6 +543,15 @@ function RunResults({
               {equity.length} sesiones · cash inicial{" "}
               {fmtMoney(detail.initial_cash)}
             </p>
+            {hasConfig && (
+              <p className="text-xs text-tradeo-muted">
+                Máx. posición{" "}
+                {fmtPct(config.max_position_pct, 0, false)} · costos{" "}
+                {fmtNum(config.commission_bps, 1)} bps comisión +{" "}
+                {fmtNum(config.spread_bps, 1)} bps spread +{" "}
+                {fmtNum(config.slippage_bps, 1)} bps slippage
+              </p>
+            )}
           </div>
           <div className="text-right text-xs text-tradeo-muted space-y-0.5">
             <p>
@@ -553,7 +576,7 @@ function RunResults({
         )}
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <StatCard
           label="Retorno total"
           value={fmtPct(metrics.total_return)}
@@ -571,8 +594,16 @@ function RunResults({
           tone={drawdownTone(metrics.max_drawdown)}
         />
         <StatCard
-          label="Win rate"
+          label="Win rate (trades)"
           value={fmtPct(metrics.win_rate, 1, false)}
+        />
+        <StatCard
+          label="Días positivos"
+          value={fmtPct(metrics.positive_days, 1, false)}
+        />
+        <StatCard
+          label="Exposición"
+          value={fmtPct(metrics.exposure, 1, false)}
         />
         <StatCard
           label="Deflated Sharpe (prob.)"
@@ -593,7 +624,7 @@ function RunResults({
                     {detail.symbol}
                   </th>
                   <th className="text-right px-2 py-2 font-medium">
-                    SPY (buy &amp; hold)
+                    SPY 100% buy &amp; hold
                   </th>
                 </tr>
               </thead>
@@ -716,6 +747,7 @@ export default function BacktestPage() {
   const catalogRequestRef = useRef(0);
   const runsRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
+  const removeRequestRef = useRef(0);
 
   const loadingCatalog = catalogStatus === "loading";
 
@@ -765,6 +797,12 @@ export default function BacktestPage() {
       throw err;
     }
   }, []);
+
+  const retryRuns = useCallback(() => {
+    // loadRuns already stores the error state; swallow the rejection so the
+    // retry button never leaves an unhandled promise.
+    void loadRuns().catch(() => {});
+  }, [loadRuns]);
 
   useEffect(() => {
     const load = async () => {
@@ -858,6 +896,7 @@ export default function BacktestPage() {
     }
 
     setRunning(true);
+    setLoadingRunId(null);
     setError("");
     setNotice("");
     const requestId = ++detailRequestRef.current;
@@ -915,6 +954,7 @@ export default function BacktestPage() {
       `¿Eliminar la ejecución #${run.id} de ${run.symbol}? Esta acción no se puede deshacer.`,
     );
     if (!confirmed) return;
+    const requestId = ++removeRequestRef.current;
     setDeletingId(run.id);
     setError("");
     setNotice("");
@@ -922,13 +962,15 @@ export default function BacktestPage() {
       await api<unknown>(`/api/backtest/runs/${run.id}`, {
         method: "DELETE",
       });
-      if (detail?.id === run.id) setDetail(null);
+      if (removeRequestRef.current !== requestId) return;
+      setDetail((current) => (current?.id === run.id ? null : current));
       setNotice(`Ejecución #${run.id} eliminada.`);
       await loadRuns(true);
     } catch (err) {
+      if (removeRequestRef.current !== requestId) return;
       setError(localizeBacktestError(errorMessage(err)));
     } finally {
-      setDeletingId(null);
+      if (removeRequestRef.current === requestId) setDeletingId(null);
     }
   };
 
@@ -1131,7 +1173,7 @@ export default function BacktestPage() {
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => void loadRuns()}
+                onClick={retryRuns}
               >
                 Reintentar
               </Button>

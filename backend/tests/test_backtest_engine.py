@@ -13,6 +13,7 @@ from app.backtest.engine import (
     _clamp_non_negative,
     run_backtest,
 )
+from app.backtest.metrics import compute_metrics
 
 
 class AlwaysLong:
@@ -165,19 +166,20 @@ def assert_target_sizing(
     max_position_pct: float,
     initial_cash: float,
 ) -> None:
-    for index, row in enumerate(result.equity):
-        if index == 0:
-            cash_before = initial_cash
-            shares_before = 0.0
-        else:
-            previous = result.equity[index - 1]
-            cash_before = previous["cash"]
-            shares_before = previous["shares"]
-        equity_before = cash_before + shares_before * bars[index]["close"]
+    base = result.equity[0]
+    assert base["cash"] == pytest.approx(initial_cash)
+    assert base["shares"] == 0.0
+    for index in range(1, len(result.equity)):
+        previous = result.equity[index - 1]
+        row = result.equity[index]
+        equity_before = (
+            previous["cash"]
+            + previous["shares"] * bars[index - 1]["close"]
+        )
         expected = (
             equity_before
             * min(target, max_position_pct)
-            / bars[index + 1]["open"]
+            / bars[index]["open"]
         )
         assert row["shares"] == pytest.approx(expected)
 
@@ -190,7 +192,8 @@ def test_fill_at_next_open():
     assert result.trades
     assert result.trades[0].date == bars[1]["date"]
     assert result.trades[0].price == pytest.approx(20.0)
-    assert result.equity[0]["date"] == bars[1]["date"]
+    assert result.equity[0]["date"] == bars[0]["date"]
+    assert result.equity[1]["date"] == bars[1]["date"]
 
 
 def test_fill_uses_open_and_equity_marks_close():
@@ -201,8 +204,10 @@ def test_fill_uses_open_and_equity_marks_close():
 
     assert result.trades[0].price == pytest.approx(20.0)
     assert result.trades[0].date == bars[1]["date"]
-    assert result.equity[0]["close"] == 18.0
-    assert result.equity[0]["equity"] == pytest.approx(50.0 * 18.0)
+    assert result.equity[0]["close"] == 10.0
+    assert result.equity[0]["equity"] == pytest.approx(1_000.0)
+    assert result.equity[1]["close"] == 18.0
+    assert result.equity[1]["equity"] == pytest.approx(50.0 * 18.0)
     assert spy.lengths == [1, 2]
     assert spy.last_dates == [bars[0]["date"], bars[1]["date"]]
     assert bars[2]["date"] not in spy.last_dates
@@ -215,8 +220,8 @@ def test_sizing_respects_min_and_fill_price():
     result = run_backtest("TEST", bars, FixedTarget(0.5), config)
 
     assert_target_sizing(result, bars, 0.5, 0.25, 1_000.0)
-    assert result.equity[0]["shares"] == pytest.approx(12.5)
-    assert result.equity[1]["shares"] == pytest.approx(16.25)
+    assert result.equity[1]["shares"] == pytest.approx(12.5)
+    assert result.equity[2]["shares"] == pytest.approx(16.25)
 
 
 def test_sizing_uses_target_when_below_max():
@@ -226,7 +231,21 @@ def test_sizing_uses_target_when_below_max():
     result = run_backtest("TEST", bars, FixedTarget(0.1), config)
 
     assert_target_sizing(result, bars, 0.1, 0.25, 1_000.0)
-    assert result.equity[0]["shares"] == pytest.approx(5.0)
+    assert result.equity[1]["shares"] == pytest.approx(5.0)
+
+
+def test_return_and_drawdown_use_initial_cash_base():
+    """The first day's P&L counts: buy at 20, close at 18 is a 10% loss."""
+    bars = ohlc_bars([(10.0, 10.0), (20.0, 18.0)])
+
+    result = run_backtest("TEST", bars, AlwaysLong(), zero_cost_config())
+    metrics = compute_metrics(result.equity, result.trades)
+
+    assert result.equity[0]["equity"] == pytest.approx(1_000.0)
+    assert result.equity[0]["shares"] == 0.0
+    assert result.equity[-1]["equity"] == pytest.approx(900.0)
+    assert metrics["total_return"] == pytest.approx(-0.10)
+    assert metrics["max_drawdown"] == pytest.approx(0.10)
 
 
 def test_costs_reduce_equity():
@@ -354,11 +373,11 @@ def test_sell_charges_cost_and_raises_cash():
     sell = result.trades[1]
     notional = sell.shares * sell.price
     assert sell.cost == pytest.approx(notional * 0.001)
-    cash_before = result.equity[0]["cash"]
-    assert result.equity[1]["cash"] == pytest.approx(
+    cash_before = result.equity[1]["cash"]
+    assert result.equity[2]["cash"] == pytest.approx(
         cash_before + notional - sell.cost
     )
-    assert result.equity[1]["shares"] == pytest.approx(0.0, abs=1e-9)
+    assert result.equity[2]["shares"] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_spread_only_uses_half_spread():
@@ -451,6 +470,17 @@ def test_data_hash_includes_open_costs_and_metadata():
     assert params_result.data_hash != base.data_hash
 
 
+def test_data_hash_includes_engine_version(monkeypatch):
+    bars = flat_bars([10.0, 11.0, 12.0])
+    config = zero_cost_config()
+
+    base = run_backtest("TEST", bars, AlwaysLong(), config).data_hash
+    monkeypatch.setattr("app.backtest.engine.ENGINE_VERSION", "999")
+    changed = run_backtest("TEST", bars, AlwaysLong(), config).data_hash
+
+    assert changed != base
+
+
 def test_data_hash_snapshots_stateful_strategy():
     bars = flat_bars([10.0, 11.0, 12.0])
     config = zero_cost_config()
@@ -481,8 +511,12 @@ def test_two_bars_and_result_shape():
 
     result = run_backtest("TEST", bars, AlwaysLong(), zero_cost_config())
 
-    assert len(result.equity) == 1
-    row = result.equity[0]
+    assert len(result.equity) == 2
+    base = result.equity[0]
+    assert set(base) == {"date", "equity", "cash", "shares", "close"}
+    assert base["date"] == bars[0]["date"]
+    assert base["equity"] == pytest.approx(1_000.0)
+    row = result.equity[1]
     assert set(row) == {"date", "equity", "cash", "shares", "close"}
     assert row["date"] == bars[1]["date"]
     assert row["shares"] == pytest.approx(1_000.0 / 12.0)
@@ -498,7 +532,7 @@ def test_target_is_clamped_to_unit_interval():
     high = run_backtest(
         "TEST", bars, FixedTarget(5.0), zero_cost_config()
     )
-    assert high.equity[0]["shares"] == pytest.approx(50.0)
+    assert high.equity[1]["shares"] == pytest.approx(50.0)
 
     low = run_backtest(
         "TEST", bars, FixedTarget(-2.0), zero_cost_config()
@@ -595,7 +629,7 @@ def test_rejects_non_finite_config(field: str, bad_value: float):
         ("max_position_pct", -0.1),
         ("max_position_pct", 1.01),
         ("rebalance_threshold_pct", -0.01),
-        ("rebalance_threshold_pct", 0.11),
+        ("rebalance_threshold_pct", 1.01),
         ("commission_bps", 10_000.0),
     ],
 )

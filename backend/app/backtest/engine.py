@@ -21,6 +21,11 @@ _RELATIVE_TOLERANCE = 1e-12
 _COST_FIELDS = ("commission_bps", "spread_bps", "slippage_bps")
 _PRICE_KEYS = ("open", "close", "high", "low")
 
+# Bumped whenever the engine changes the produced curves/trades. It is part of
+# the reproducibility hash so results from different engine generations never
+# collide, even when bars, params and config are identical.
+ENGINE_VERSION = "2"
+
 
 @dataclass
 class BacktestConfig:
@@ -43,7 +48,8 @@ class Trade:
 
 @dataclass
 class BacktestResult:
-    equity: list[dict[str, object]]  # {date, equity, cash, shares, close}
+    equity: list[dict[str, object]]
+    # ^ {date, equity, cash, shares, close}, starting at bars[0] with cash.
     trades: list[Trade]
     data_hash: str
     strategy: str
@@ -103,8 +109,8 @@ def _validate_config(config: BacktestConfig) -> float:
     rebalance_pct = _finite_float(
         config.rebalance_threshold_pct, "rebalance_threshold_pct"
     )
-    if not 0 <= rebalance_pct <= 0.1:
-        raise ValueError("rebalance_threshold_pct must be in [0, 0.1]")
+    if not 0 <= rebalance_pct <= 1.0:
+        raise ValueError("rebalance_threshold_pct must be in [0, 1]")
 
     rate = (costs[0] + costs[1] / 2 + costs[2]) / 10_000
     if not math.isfinite(rate) or rate >= 1:
@@ -161,6 +167,7 @@ def _data_hash(
 ) -> str:
     params_payload = json.dumps(params, sort_keys=True, default=str)
     lines = [
+        f"engine={ENGINE_VERSION}",
         symbol,
         strategy_name,
         params_payload,
@@ -189,7 +196,13 @@ def run_backtest(
     strategy: Strategy,
     config: BacktestConfig = BacktestConfig(),
 ) -> BacktestResult:
-    """Run an event-driven backtest over ``bars`` (ascending) for ``symbol``."""
+    """Run an event-driven backtest over ``bars`` (ascending) for ``symbol``.
+
+    The returned ``equity`` curve starts with a row at ``bars[0]`` holding
+    ``initial_cash`` and zero shares, so the return/drawdown base is the
+    starting capital rather than the post-fill equity of the first day. Every
+    subsequent row is marked at the close of a bar after its fill.
+    """
     rate = _validate_inputs(bars, config)
 
     reset = getattr(strategy, "reset", None)
@@ -206,7 +219,15 @@ def run_backtest(
         symbol, bars, strategy_name, params_snapshot, config
     )
     trades: list[Trade] = []
-    equity_curve: list[dict[str, object]] = []
+    equity_curve: list[dict[str, object]] = [
+        {
+            "date": bars[0]["date"],
+            "equity": cash,
+            "cash": cash,
+            "shares": 0.0,
+            "close": float(bars[0]["close"]),
+        }
+    ]
     last_target: float | None = None
 
     for index in range(len(bars) - 1):

@@ -25,6 +25,7 @@ METRIC_KEYS = {
     "sortino",
     "max_drawdown",
     "win_rate",
+    "positive_days",
     "exposure",
     "turnover",
     "n_trades",
@@ -55,21 +56,59 @@ def test_two_point_curve_has_all_keys_without_nan():
     assert set(metrics) == METRIC_KEYS
     assert metrics["total_return"] == pytest.approx(0.10)
     assert metrics["max_drawdown"] == pytest.approx(0.0)
-    assert metrics["win_rate"] == pytest.approx(1.0)
+    assert metrics["win_rate"] is None
+    assert metrics["positive_days"] == pytest.approx(1.0)
     assert metrics["n_trades"] == 0
     for value in metrics.values():
         if isinstance(value, float):
             assert math.isfinite(value)
 
 
-def test_max_drawdown_and_win_rate():
+def test_max_drawdown_and_positive_days():
     metrics = compute_metrics(
         equity_curve([100.0, 120.0, 90.0]), [], n_trials=1
     )
 
     assert metrics["max_drawdown"] == pytest.approx(0.25)
     assert metrics["total_return"] == pytest.approx(-0.10)
+    assert metrics["win_rate"] is None
+    assert metrics["positive_days"] == pytest.approx(0.5)
+
+
+def test_win_rate_from_closed_round_trips():
+    start = date(2025, 1, 1)
+    trades = [
+        # Winner: basis 100, proceeds 120 -> +20 (costs included in both).
+        Trade(start, "buy", 10.0, 10.0, 0.0),
+        Trade(start, "sell", 10.0, 12.0, 0.0),
+        # Loser: basis 100, proceeds 90 -> -10.
+        Trade(start, "buy", 10.0, 10.0, 0.0),
+        Trade(start, "sell", 10.0, 9.0, 0.0),
+    ]
+
+    metrics = compute_metrics(equity_curve([100.0, 100.0]), trades)
+
     assert metrics["win_rate"] == pytest.approx(0.5)
+    assert metrics["n_trades"] == 4
+
+
+def test_win_rate_nets_costs_and_ignores_open_positions():
+    start = date(2025, 1, 1)
+    closed = compute_metrics(
+        equity_curve([100.0, 100.0]),
+        [
+            Trade(start, "buy", 10.0, 10.0, 5.0),
+            Trade(start, "sell", 10.0, 10.0, 5.0),
+        ],
+    )
+    open_only = compute_metrics(
+        equity_curve([100.0, 100.0]),
+        [Trade(start, "buy", 10.0, 10.0, 1.0)],
+    )
+
+    # 105 paid, 95 received: the round-trip loses 10 even at a flat price.
+    assert closed["win_rate"] == pytest.approx(0.0)
+    assert open_only["win_rate"] is None
 
 
 def test_cagr_and_annualisation_match_known_curve():
@@ -97,6 +136,30 @@ def test_constant_curve_has_no_sharpe_or_sortino():
     assert metrics["max_drawdown"] == pytest.approx(0.0)
 
 
+def test_base_equity_prepends_returns_and_drawdown():
+    metrics = compute_metrics(
+        equity_curve([90.0, 99.0]), [], base_equity=100.0
+    )
+
+    assert metrics["total_return"] == pytest.approx(-0.01)
+    assert metrics["max_drawdown"] == pytest.approx(0.10)
+    assert metrics["positive_days"] == pytest.approx(0.5)
+
+
+def test_base_equity_reconciles_split_returns():
+    values = [100.0, 105.0, 99.0, 120.0]
+    split = 2
+    full = compute_metrics(equity_curve(values), [])
+    head = compute_metrics(equity_curve(values[:split]), [])
+    tail = compute_metrics(
+        equity_curve(values[split:]), [], base_equity=values[split - 1]
+    )
+
+    assert (1.0 + head["total_return"]) * (1.0 + tail["total_return"]) == (
+        pytest.approx(1.0 + full["total_return"])
+    )
+
+
 def test_non_finite_equity_returns_none_instead_of_nan():
     metrics = compute_metrics(
         equity_curve([100.0, float("inf"), 90.0]), [], n_trials=1
@@ -110,6 +173,7 @@ def test_non_finite_equity_returns_none_instead_of_nan():
         "sortino",
         "max_drawdown",
         "win_rate",
+        "positive_days",
         "turnover",
         "deflated_sharpe",
     ):

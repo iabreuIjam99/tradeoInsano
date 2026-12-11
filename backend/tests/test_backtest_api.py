@@ -117,6 +117,9 @@ def test_run_persists_and_is_reproducible(client, db):
         "initial_cash",
         "data_hash",
         "created_at",
+        "config",
+        "n_trials",
+        "engine_version",
         "metrics",
         "is_metrics",
         "oos_metrics",
@@ -133,10 +136,19 @@ def test_run_persists_and_is_reproducible(client, db):
     assert payload["segments"]
     assert payload["benchmark"] is not None
     assert payload["benchmark"]["strategy"] == "buy_and_hold"
+    assert payload["benchmark"]["max_position_pct"] == 1.0
+    assert payload["benchmark"]["rebalance_threshold_pct"] == 1.0
     assert "metrics" in payload["benchmark"]
+    assert payload["benchmark"]["metrics"]["n_trades"] == 1
     assert payload["trades_count"] == payload["metrics"]["n_trades"]
     assert payload["initial_cash"] == 25_000.0
+    assert payload["config"]["max_position_pct"] == 0.25
+    assert payload["config"]["commission_bps"] == 1.0
+    assert payload["n_trials"] == 4
+    assert payload["engine_version"]
     assert datetime.fromisoformat(payload["created_at"])
+    assert payload["equity"][0]["equity"] == payload["initial_cash"]
+    assert payload["equity"][0]["shares"] == 0.0
     for row in payload["equity"]:
         assert date.fromisoformat(row["date"])
         assert set(row) == {"date", "equity", "cash", "shares", "close"}
@@ -295,6 +307,54 @@ def test_params_omitted_or_empty_use_defaults(client, db):
     assert omitted.json()["params"] == expected
     assert empty.json()["params"] == expected
     assert omitted.json()["initial_cash"] == 25_000.0
+
+
+def test_is_oos_returns_reconcile_with_full(client, db):
+    headers = auth_headers(client)
+    insert_bars(db, "AAPL")
+
+    payload = client.post(
+        "/api/backtest/run", headers=headers, json=run_body()
+    ).json()
+
+    full = payload["metrics"]["total_return"]
+    is_return = payload["is_metrics"]["total_return"]
+    oos_return = payload["oos_metrics"]["total_return"]
+
+    assert is_return is not None
+    assert oos_return is not None
+    assert (1.0 + is_return) * (1.0 + oos_return) == pytest.approx(
+        1.0 + full, rel=1e-9
+    )
+
+
+def test_warmup_not_covered_returns_422(client, db):
+    headers = auth_headers(client)
+    insert_bars(db, "AAPL", days=250)
+
+    response = client.post(
+        "/api/backtest/run",
+        headers=headers,
+        json=run_body(params={"fast": 20, "slow": 250}),
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "warmup" in detail
+    assert "251" in detail
+
+
+def test_warmup_covered_runs(client, db):
+    headers = auth_headers(client)
+    insert_bars(db, "AAPL", days=251)
+
+    response = client.post(
+        "/api/backtest/run",
+        headers=headers,
+        json=run_body(params={"fast": 20, "slow": 250}),
+    )
+
+    assert response.status_code == 200
 
 
 def test_benchmark_null_without_spy(client, db):

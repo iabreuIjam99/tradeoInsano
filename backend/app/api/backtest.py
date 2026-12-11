@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.backtest import (
+    ENGINE_VERSION,
     STRATEGIES,
     BacktestConfig,
     BuyAndHold,
@@ -19,6 +21,7 @@ from app.backtest import (
     describe_strategies,
     get_strategy,
     is_oos_split,
+    required_bars,
     run_backtest,
     segment_indices,
 )
@@ -131,6 +134,7 @@ def _detail(row: BacktestRun) -> dict:
     metrics = _metrics_from_blob(blob)
     is_metrics = blob.get("is_metrics")
     oos_metrics = blob.get("oos_metrics")
+    config = blob.get("config")
     benchmark = (
         _json_obj(row.benchmark_json) if row.benchmark_json else None
     )
@@ -142,6 +146,9 @@ def _detail(row: BacktestRun) -> dict:
         "initial_cash": row.initial_cash,
         "data_hash": row.data_hash,
         "created_at": _as_utc_iso(row.created_at),
+        "config": config if isinstance(config, dict) else {},
+        "n_trials": blob.get("n_trials"),
+        "engine_version": blob.get("engine_version"),
         "metrics": metrics,
         "is_metrics": is_metrics if isinstance(is_metrics, dict) else {},
         "oos_metrics": oos_metrics if isinstance(oos_metrics, dict) else {},
@@ -201,6 +208,15 @@ def run_new_backtest(
     try:
         strategy = get_strategy(body.strategy, body.params)
         params = dict(strategy.params)
+        needed = required_bars(body.strategy, params)
+        if len(bars) < needed:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Not enough bars for {symbol}: {body.strategy} needs "
+                    f"at least {needed} bars to cover its warmup"
+                ),
+            )
         config = BacktestConfig(initial_cash=body.initial_cash)
         result = run_backtest(symbol, bars, strategy, config)
     except ValueError as exc:
@@ -217,20 +233,34 @@ def run_new_backtest(
     is_metrics = compute_metrics(
         is_rows, _trades_for(is_rows, trades), n_trials=n_trials
     )
+    oos_base = (
+        float(equity[oos_start - 1]["equity"]) if oos_start > 0 else None
+    )
     oos_metrics = compute_metrics(
-        oos_rows, _trades_for(oos_rows, trades), n_trials=n_trials
+        oos_rows,
+        _trades_for(oos_rows, trades),
+        n_trials=n_trials,
+        base_equity=oos_base,
     )
 
     segments: list[dict] = []
     for train_end, test_start, test_end in segment_indices(len(equity)):
         rows = equity[test_start:test_end]
+        base = (
+            float(equity[test_start - 1]["equity"])
+            if test_start > 0
+            else None
+        )
         segments.append(
             {
                 "train_end": train_end,
                 "start": test_start,
                 "end": test_end,
                 "metrics": compute_metrics(
-                    rows, _trades_for(rows, trades), n_trials=n_trials
+                    rows,
+                    _trades_for(rows, trades),
+                    n_trials=n_trials,
+                    base_equity=base,
                 ),
             }
         )
@@ -243,12 +273,24 @@ def run_new_backtest(
         bar for bar in spy_bars if first_date <= bar["date"] <= last_date
     ]
     if len(spy_bars) >= 2:
+        benchmark_config = BacktestConfig(
+            initial_cash=float(config.initial_cash),
+            commission_bps=config.commission_bps,
+            spread_bps=config.spread_bps,
+            slippage_bps=config.slippage_bps,
+            max_position_pct=1.0,
+            rebalance_threshold_pct=1.0,
+        )
         try:
             spy_result = run_backtest(
-                "SPY", spy_bars, BuyAndHold(), config
+                "SPY", spy_bars, BuyAndHold(), benchmark_config
             )
             benchmark = {
                 "strategy": "buy_and_hold",
+                "max_position_pct": benchmark_config.max_position_pct,
+                "rebalance_threshold_pct": (
+                    benchmark_config.rebalance_threshold_pct
+                ),
                 "metrics": compute_metrics(
                     spy_result.equity,
                     spy_result.trades,
@@ -263,6 +305,12 @@ def run_new_backtest(
             "metrics": metrics,
             "is_metrics": is_metrics,
             "oos_metrics": oos_metrics,
+            # Metadata lives inside metrics_json so the persisted schema is
+            # unchanged: the config used for the run, the trial count for the
+            # deflated Sharpe and the engine generation behind the hash.
+            "config": asdict(config),
+            "n_trials": n_trials,
+            "engine_version": ENGINE_VERSION,
         }
     )
     safe_segments = _json_safe(segments)

@@ -244,6 +244,27 @@ def get_strategy(
     return spec.factory(validate_params(name, params))
 
 
+def required_bars(
+    name: str, params: dict[str, object] | None = None
+) -> int:
+    """Minimum number of bars for the strategy to make at least one decision.
+
+    Decisions run on bar ``t`` and fill at ``t+1``, so a strategy that needs
+    ``n`` closes in ``history`` needs ``n + 1`` bars to produce its first
+    actionable signal. Windows: SMA ``slow + 1``, momentum ``lookback + 2``
+    (it compares ``lookback + 1`` closes) and mean reversion ``lookback + 1``.
+    """
+    values = validate_params(name, params)
+    if name == "sma_cross":
+        return int(values["slow"]) + 1
+    if name == "momentum":
+        return int(values["lookback"]) + 2
+    if name == "mean_reversion":
+        return int(values["lookback"]) + 1
+    return 2
+
+
+
 def describe_strategies() -> list[dict[str, object]]:
     """Return the catalog metadata with param defaults and bounds."""
     return [

@@ -14,6 +14,7 @@ from app.backtest.engine import Trade
 
 _TRADING_DAYS = 252
 _EULER_MASCHERONI = 0.5772156649015329
+_EPSILON = 1e-9
 
 
 def _expected_max_sharpe(n_trials: int) -> float:
@@ -59,15 +60,68 @@ def deflated_sharpe(sharpe: float, n_trials: int, n_obs: int) -> float:
     return min(1.0, max(0.0, probability))
 
 
+def _round_trip_pnls(trades: list[Trade]) -> list[float]:
+    """Realised P&L per closed round-trip, matching sells FIFO.
+
+    Buys add lots whose unit cost includes the commission/spread/slippage paid
+    (``(shares * price + cost) / shares``); sells consume the oldest lots and
+    net their own cost from the proceeds. Open positions at the end are not
+    counted, so ``win_rate`` only reflects completed round-trips.
+    """
+    lots: list[list[float]] = []
+    pnls: list[float] = []
+    for trade in trades:
+        quantity = float(trade.shares)
+        if quantity <= _EPSILON:
+            continue
+        price = float(trade.price)
+        cost = float(trade.cost)
+        if trade.side == "buy":
+            unit_cost = (quantity * price + cost) / quantity
+            lots.append([quantity, unit_cost])
+            continue
+        if trade.side != "sell":
+            continue
+
+        remaining = quantity
+        matched = 0.0
+        basis = 0.0
+        while remaining > _EPSILON and lots:
+            lot = lots[0]
+            take = min(remaining, lot[0])
+            basis += take * lot[1]
+            matched += take
+            lot[0] -= take
+            remaining -= take
+            if lot[0] <= _EPSILON:
+                lots.pop(0)
+        if matched <= _EPSILON:
+            continue
+        proceeds = matched * price - cost * (matched / quantity)
+        pnls.append(proceeds - basis)
+    return pnls
+
+
 def compute_metrics(
-    equity: list[dict], trades: list[Trade], n_trials: int = 1
+    equity: list[dict],
+    trades: list[Trade],
+    n_trials: int = 1,
+    base_equity: float | None = None,
 ) -> dict:
     """Compute return/risk metrics from an equity curve and its trades.
+
+    ``equity`` rows are marked-to-market snapshots. ``base_equity`` prepends a
+    starting point to the series used for returns, total return, CAGR and
+    drawdown, which is how OOS windows and walk-forward folds keep the return
+    of their first day instead of losing it to the previous close. Exposure
+    and turnover still describe the supplied rows.
 
     If the equity series or any derived return is non-finite, the affected
     metrics are returned as ``None`` instead of propagating ``NaN``/``inf``.
     """
     values = [float(row["equity"]) for row in equity]
+    if base_equity is not None:
+        values = [float(base_equity)] + values
     finite_series = all(math.isfinite(value) for value in values)
     returns: list[float] = []
     if finite_series:
@@ -127,8 +181,17 @@ def compute_metrics(
         max_drawdown = drawdown
 
     win_rate: float | None = None
+    round_trips = _round_trip_pnls(trades)
+    if round_trips:
+        win_rate = (
+            sum(1 for pnl in round_trips if pnl > 0) / len(round_trips)
+        )
+
+    positive_days: float | None = None
     if finite_series and returns:
-        win_rate = sum(1 for value in returns if value > 0) / len(returns)
+        positive_days = (
+            sum(1 for value in returns if value > 0) / len(returns)
+        )
 
     exposure: float | None = None
     if equity:
@@ -160,6 +223,7 @@ def compute_metrics(
         "sortino": sortino,
         "max_drawdown": max_drawdown,
         "win_rate": win_rate,
+        "positive_days": positive_days,
         "exposure": exposure,
         "turnover": turnover,
         "n_trades": len(trades),

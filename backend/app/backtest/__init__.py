@@ -1,6 +1,7 @@
 """Event-driven backtest package."""
 
 from app.backtest.engine import (
+    ENGINE_VERSION,
     BacktestConfig,
     BacktestResult,
     Strategy,
@@ -23,10 +24,12 @@ from app.backtest.strategies import (
     StrategySpec,
     describe_strategies,
     get_strategy,
+    required_bars,
     validate_params,
 )
 
 __all__ = [
+    "ENGINE_VERSION",
     "STRATEGIES",
     "BacktestConfig",
     "BacktestResult",
@@ -43,6 +46,7 @@ __all__ = [
     "describe_strategies",
     "get_strategy",
     "is_oos_split",
+    "required_bars",
     "run_backtest",
     "segment_indices",
     "validate_params",
