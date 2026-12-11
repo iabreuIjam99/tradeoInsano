@@ -4,6 +4,7 @@ from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
+from app.models.thesis import Thesis
 from app.models.user import User
 from app.models.watchlist import WatchlistItem
 
@@ -14,6 +15,7 @@ __all__ = [
     "Bar",
     "Instrument",
     "NewsItem",
+    "Thesis",
     "User",
     "WatchlistItem",
 ]
