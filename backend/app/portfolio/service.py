@@ -1,0 +1,345 @@
+"""Paper portfolio sizing, positions, mark-to-market and P&L.
+
+No broker is involved: all positions and cash movements are local paper
+records. Sizing follows fixed-fractional risk with position and cash caps.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+
+from app.models.bar import Bar
+from app.models.paper import PaperAccount, PaperPosition
+from app.services.secrets_store import SecretsStore
+
+_DEFAULTS = {
+    "initial_cash": 10_000.0,
+    "risk_per_trade_pct": 0.01,
+    "max_position_pct": 0.25,
+    "max_positions": 5,
+    "max_daily_loss_pct": 0.05,
+}
+
+
+def _setting_float(store: SecretsStore, key: str, default: float) -> float:
+    raw = store.get(key)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if math.isfinite(value) else default
+
+
+def get_portfolio_settings(db) -> dict:
+    """Read ``portfolio.*`` settings with safe defaults."""
+    store = SecretsStore(db)
+    initial_cash = _setting_float(
+        store, "portfolio.initial_cash", _DEFAULTS["initial_cash"]
+    )
+    if initial_cash <= 0:
+        initial_cash = _DEFAULTS["initial_cash"]
+
+    risk_pct = _setting_float(
+        store,
+        "portfolio.risk_per_trade_pct",
+        _DEFAULTS["risk_per_trade_pct"],
+    )
+    if not 0 < risk_pct <= 1:
+        risk_pct = _DEFAULTS["risk_per_trade_pct"]
+
+    max_position_pct = _setting_float(
+        store,
+        "portfolio.max_position_pct",
+        _DEFAULTS["max_position_pct"],
+    )
+    if not 0 < max_position_pct <= 1:
+        max_position_pct = _DEFAULTS["max_position_pct"]
+
+    max_positions_raw = _setting_float(
+        store,
+        "portfolio.max_positions",
+        float(_DEFAULTS["max_positions"]),
+    )
+    max_positions = int(max_positions_raw)
+    if max_positions < 1:
+        max_positions = _DEFAULTS["max_positions"]
+
+    max_daily_loss_pct = _setting_float(
+        store,
+        "portfolio.max_daily_loss_pct",
+        _DEFAULTS["max_daily_loss_pct"],
+    )
+    if not 0 < max_daily_loss_pct <= 1:
+        max_daily_loss_pct = _DEFAULTS["max_daily_loss_pct"]
+
+    return {
+        "initial_cash": initial_cash,
+        "risk_per_trade_pct": risk_pct,
+        "max_position_pct": max_position_pct,
+        "max_positions": max_positions,
+        "max_daily_loss_pct": max_daily_loss_pct,
+    }
+
+
+def get_account(db) -> PaperAccount:
+    """Return the singleton paper account, creating it when missing."""
+    account = db.get(PaperAccount, 1)
+    if account is None:
+        settings = get_portfolio_settings(db)
+        account = PaperAccount(
+            id=1,
+            initial_cash=settings["initial_cash"],
+            cash=settings["initial_cash"],
+        )
+        db.add(account)
+        db.commit()
+        db.refresh(account)
+    return account
+
+
+def suggest_size(
+    equity: float,
+    cash: float,
+    entry: float,
+    stop: float,
+    *,
+    risk_pct: float,
+    max_position_pct: float,
+    max_positions: int,
+    open_positions: int,
+) -> tuple[float, float]:
+    """Return ``(quantity, risk_dollars)`` under risk/position/cash caps."""
+    if entry <= 0 or stop <= 0 or entry <= stop or cash <= 0:
+        return 0.0, 0.0
+    if open_positions >= max_positions:
+        return 0.0, 0.0
+
+    risk_dollars = equity * risk_pct
+    per_share = entry - stop
+    risk_qty = risk_dollars / per_share
+    position_qty = equity * max_position_pct / entry
+    cash_qty = cash / entry
+
+    qty = min(risk_qty, position_qty, cash_qty)
+    qty = math.floor(qty * 10_000) / 10_000
+    if qty <= 0:
+        return 0.0, 0.0
+    return qty, risk_dollars
+
+
+def open_position(
+    db,
+    *,
+    symbol: str,
+    entry: float,
+    stop: float,
+    target: float,
+    thesis_id: int,
+    signal_id: int | None = None,
+    entry_date: date | None = None,
+) -> PaperPosition | None:
+    """Open a long paper position unless the symbol is already open or unfunded."""
+    normalized = symbol.strip().upper()
+    existing = (
+        db.query(PaperPosition)
+        .filter(
+            PaperPosition.symbol == normalized,
+            PaperPosition.status == "open",
+        )
+        .first()
+    )
+    if existing is not None:
+        return None
+
+    account = get_account(db)
+    settings = get_portfolio_settings(db)
+    open_rows = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "open")
+        .all()
+    )
+    equity = account.cash + sum(
+        row.quantity * row.entry_price for row in open_rows
+    )
+    quantity, _ = suggest_size(
+        equity,
+        account.cash,
+        float(entry),
+        float(stop),
+        risk_pct=settings["risk_per_trade_pct"],
+        max_position_pct=settings["max_position_pct"],
+        max_positions=settings["max_positions"],
+        open_positions=len(open_rows),
+    )
+    if quantity <= 0:
+        return None
+
+    cost = quantity * float(entry)
+    if cost > account.cash + 1e-9:
+        return None
+    account.cash -= cost
+    position = PaperPosition(
+        symbol=normalized,
+        quantity=quantity,
+        entry_price=float(entry),
+        entry_date=entry_date or date.today(),
+        stop=float(stop),
+        target=float(target),
+        thesis_id=thesis_id,
+        signal_id=signal_id,
+        status="open",
+    )
+    db.add(position)
+    db.commit()
+    db.refresh(position)
+    return position
+
+
+def latest_prices(db, symbols: list[str]) -> dict[str, float]:
+    """Return the latest stored close for each symbol that has bars."""
+    prices: dict[str, float] = {}
+    for symbol in symbols:
+        normalized = str(symbol).strip().upper()
+        row = (
+            db.query(Bar)
+            .filter(Bar.symbol == normalized)
+            .order_by(Bar.date.desc())
+            .first()
+        )
+        if row is not None:
+            prices[normalized] = float(row.close)
+    return prices
+
+
+def analyze_position(price: float, entry: float, stop: float, target: float) -> str:
+    """Classify a marked price as ``hold``, ``stop`` or ``target``."""
+    if price <= stop:
+        return "stop"
+    if price >= target:
+        return "target"
+    return "hold"
+
+
+def _normalized_prices(prices: dict[str, float]) -> dict[str, float]:
+    return {
+        str(symbol).strip().upper(): float(price)
+        for symbol, price in prices.items()
+    }
+
+
+def mark_and_close(
+    db, prices: dict[str, float], *, dates: dict[str, date] | None = None
+) -> list[PaperPosition]:
+    """Close open positions whose marked price hit their stop or target."""
+    marked = _normalized_prices(prices)
+    date_map = {
+        str(symbol).strip().upper(): value
+        for symbol, value in (dates or {}).items()
+    }
+    account = get_account(db)
+    positions = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "open")
+        .all()
+    )
+    closed: list[PaperPosition] = []
+    for position in positions:
+        price = marked.get(position.symbol)
+        if price is None:
+            continue
+        signal = analyze_position(
+            price,
+            position.entry_price,
+            position.stop,
+            position.target,
+        )
+        if signal == "hold":
+            continue
+        exit_price = position.stop if signal == "stop" else position.target
+        position.exit_price = float(exit_price)
+        position.exit_date = date_map.get(position.symbol, date.today())
+        position.realized_pnl = (
+            position.exit_price - position.entry_price
+        ) * position.quantity
+        position.status = "closed"
+        account.cash += position.quantity * position.exit_price
+        closed.append(position)
+
+    if closed:
+        db.commit()
+    return closed
+
+
+def portfolio_snapshot(db, prices: dict[str, float]) -> dict:
+    """Return paper cash/equity/P&L and open positions marked to market."""
+    account = get_account(db)
+    marked = _normalized_prices(prices)
+    positions = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "open")
+        .all()
+    )
+    rows: list[dict] = []
+    market_value = 0.0
+    unrealized = 0.0
+    for position in positions:
+        price = marked.get(position.symbol, position.entry_price)
+        value = position.quantity * price
+        pnl = (price - position.entry_price) * position.quantity
+        market_value += value
+        unrealized += pnl
+        rows.append(
+            {
+                "symbol": position.symbol,
+                "quantity": position.quantity,
+                "entry_price": position.entry_price,
+                "entry_date": (
+                    position.entry_date.isoformat()
+                    if position.entry_date is not None
+                    else None
+                ),
+                "stop": position.stop,
+                "target": position.target,
+                "price": price,
+                "market_value": value,
+                "pnl": pnl,
+                "thesis_id": position.thesis_id,
+                "signal_id": position.signal_id,
+            }
+        )
+
+    closed_rows = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "closed")
+        .all()
+    )
+    realized = sum(float(row.realized_pnl or 0.0) for row in closed_rows)
+    equity = account.cash + market_value
+    pnl_total = equity - account.initial_cash
+    return_pct = (
+        pnl_total / account.initial_cash if account.initial_cash else 0.0
+    )
+    return {
+        "cash": account.cash,
+        "equity": equity,
+        "unrealized": unrealized,
+        "realized": realized,
+        "pnl_total": pnl_total,
+        "return_pct": return_pct,
+        "positions": rows,
+        "simulated": True,
+    }
+
+
+def reset_portfolio(db, initial_cash: float) -> PaperAccount:
+    """Delete every paper position and reset the singleton account cash."""
+    account = get_account(db)
+    db.query(PaperPosition).delete()
+    account.initial_cash = float(initial_cash)
+    account.cash = float(initial_cash)
+    db.commit()
+    db.refresh(account)
+    return account
