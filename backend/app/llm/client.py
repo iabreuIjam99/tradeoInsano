@@ -25,6 +25,14 @@ class LLMResult:
     usage: dict
 
 
+def _valid_base_url(value: str) -> bool:
+    try:
+        url = httpx.URL(value)
+    except (httpx.InvalidURL, ValueError):
+        return False
+    return url.scheme in ("http", "https") and bool(url.host)
+
+
 class LLMClient:
     def __init__(
         self,
@@ -38,18 +46,42 @@ class LLMClient:
         self.api_key = api_key
         self.model = model
         self.timeout = timeout
-        self._client = client if client is not None else httpx.Client(
-            timeout=timeout
+        self._owns_client = client is None
+        self._client = (
+            client
+            if client is not None
+            else httpx.Client(timeout=timeout)
         )
+
+    def close(self) -> None:
+        """Close the internally created client; injected clients are owned by
+        the caller and are left open."""
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> LLMClient:
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self.close()
+        return False
 
     @classmethod
     def from_settings(cls, db) -> LLMClient:
+        """Build a client from stored settings.
+
+        Callers should use it as a context manager:
+        ``with LLMClient.from_settings(db) as llm: ...`` so the internal
+        ``httpx.Client`` is closed.
+        """
         store = SecretsStore(db)
         provider = store.get("llm.provider")
         base_url = store.get("llm.base_url")
         model = store.get("llm.model")
         api_key = store.get("llm.api_key")
         if not llm_configured(provider, base_url, model, api_key):
+            raise LLMNotConfigured("LLM is not configured")
+        if not _valid_base_url(base_url or ""):
             raise LLMNotConfigured("LLM is not configured")
         return cls(
             base_url=base_url or "",
@@ -79,7 +111,7 @@ class LLMClient:
                 headers=headers,
                 json=payload,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
             raise LLMError("LLM request failed") from exc
 
         if response.status_code != 200:

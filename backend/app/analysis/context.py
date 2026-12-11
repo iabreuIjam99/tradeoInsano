@@ -75,7 +75,7 @@ def build_context(
     news_rows = (
         db.query(NewsItem)
         .filter(NewsItem.symbol == normalized)
-        .order_by(NewsItem.published_at.desc())
+        .order_by(NewsItem.published_at.desc().nullslast())
         .limit(max(0, int(news_limit)))
         .all()
     )
