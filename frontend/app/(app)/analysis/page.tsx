@@ -15,6 +15,7 @@ import { Field } from "@/components/field";
 import {
   Activity,
   Briefcase,
+  LineChart,
   ListChecks,
   Newspaper,
   Play,
@@ -23,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import Link from "next/link";
 
 /* ------------------------------------------------------------------ */
 /* Tipos de la API                                                     */
@@ -42,12 +44,30 @@ interface AgentOutput {
 }
 
 interface Usage {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  total_tokens?: number;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  total_tokens?: number | null;
 }
 
-interface ThesisDetail {
+interface BacktestMetrics {
+  total_return?: number | null;
+  sharpe?: number | null;
+  max_drawdown?: number | null;
+  deflated_sharpe?: number | null;
+}
+
+interface BacktestSnapshot {
+  id?: number | null;
+  symbol?: string | null;
+  strategy?: string | null;
+  data_hash?: string | null;
+  metrics?: BacktestMetrics;
+  is_metrics?: BacktestMetrics;
+  oos_metrics?: BacktestMetrics;
+  folds?: number | null;
+}
+
+interface Thesis {
   id: number;
   symbol: string;
   action: string;
@@ -66,6 +86,11 @@ interface ThesisDetail {
   model: string | null;
   usage: Usage;
   created_at: string | null;
+  as_of: string | null;
+  stale: boolean | null;
+  context_hash: string | null;
+  backtest_run_id: number | null;
+  backtest: BacktestSnapshot | null;
 }
 
 interface ThesisSummary {
@@ -278,6 +303,25 @@ function fmtDate(value: string | null | undefined): string {
   });
 }
 
+function shortHash(value: string | null | undefined): string {
+  if (!value) return "—";
+  return value.length > 12 ? `${value.slice(0, 12)}…` : value;
+}
+
+function toneClass(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "text-tradeo-text";
+  }
+  return value >= 0 ? "text-green-400" : "text-red-400";
+}
+
+function drawdownTone(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "text-tradeo-text";
+  }
+  return value > 0 ? "text-red-400" : "text-tradeo-text";
+}
+
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
@@ -323,6 +367,93 @@ function normalizeEvidence(value: unknown): EvidenceItem[] {
     });
   }
   return items;
+}
+
+function toNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeBacktestMetrics(value: unknown): BacktestMetrics {
+  if (!isRecord(value)) return {};
+  return {
+    total_return: toNumber(value.total_return),
+    sharpe: toNumber(value.sharpe),
+    max_drawdown: toNumber(value.max_drawdown),
+    deflated_sharpe: toNumber(value.deflated_sharpe),
+  };
+}
+
+function normalizeBacktest(value: unknown): BacktestSnapshot | null {
+  if (!isRecord(value)) return null;
+  return {
+    id: toNumber(value.id),
+    symbol: typeof value.symbol === "string" ? value.symbol : null,
+    strategy: typeof value.strategy === "string" ? value.strategy : null,
+    data_hash: typeof value.data_hash === "string" ? value.data_hash : null,
+    metrics: normalizeBacktestMetrics(value.metrics),
+    is_metrics: normalizeBacktestMetrics(value.is_metrics),
+    oos_metrics: normalizeBacktestMetrics(value.oos_metrics),
+    folds: toNumber(value.folds),
+  };
+}
+
+function normalizeAgentOutputs(value: unknown): Record<string, AgentOutput> {
+  if (!isRecord(value)) return {};
+  const outputs: Record<string, AgentOutput> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    outputs[key] = {
+      stance: typeof raw.stance === "string" ? raw.stance : undefined,
+      confidence: toNumber(raw.confidence),
+      observations: stringList(raw.observations),
+      risks: stringList(raw.risks),
+    };
+  }
+  return outputs;
+}
+
+function normalizeUsage(value: unknown): Usage {
+  if (!isRecord(value)) return {};
+  return {
+    prompt_tokens: toNumber(value.prompt_tokens),
+    completion_tokens: toNumber(value.completion_tokens),
+    total_tokens: toNumber(value.total_tokens),
+  };
+}
+
+function normalizeThesis(value: unknown): Thesis | null {
+  if (!isRecord(value)) return null;
+  const id = toNumber(value.id);
+  const symbol = typeof value.symbol === "string" ? value.symbol : null;
+  if (id === null || !symbol) return null;
+  return {
+    id,
+    symbol,
+    action: typeof value.action === "string" ? value.action : "",
+    confidence: toNumber(value.confidence),
+    entry: toNumber(value.entry),
+    stop: toNumber(value.stop),
+    target: toNumber(value.target),
+    horizon_days: toNumber(value.horizon_days),
+    thesis: typeof value.thesis === "string" ? value.thesis : "",
+    evidence: normalizeEvidence(value.evidence),
+    risks: stringList(value.risks),
+    agent_outputs: normalizeAgentOutputs(value.agent_outputs),
+    gate_status:
+      typeof value.gate_status === "string" ? value.gate_status : "",
+    gate_reasons: stringList(value.gate_reasons),
+    rr: toNumber(value.rr),
+    model: typeof value.model === "string" ? value.model : null,
+    usage: normalizeUsage(value.usage),
+    created_at:
+      typeof value.created_at === "string" ? value.created_at : null,
+    as_of: typeof value.as_of === "string" ? value.as_of : null,
+    stale: typeof value.stale === "boolean" ? value.stale : null,
+    context_hash:
+      typeof value.context_hash === "string" ? value.context_hash : null,
+    backtest_run_id: toNumber(value.backtest_run_id),
+    backtest: normalizeBacktest(value.backtest),
+  };
 }
 
 const GATE_REASON_MAP: Record<string, string> = {
@@ -458,7 +589,7 @@ function AgentCard({
   );
 }
 
-function ThesisResults({ detail }: { detail: ThesisDetail }) {
+function ThesisResults({ detail }: { detail: Thesis }) {
   const action = metaFor(ACTION_META, detail.action);
   const gate = metaFor(GATE_META, detail.gate_status);
   const evidence = normalizeEvidence(detail.evidence);
@@ -467,6 +598,10 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
   const agents = detail.agent_outputs ?? {};
   const usage = detail.usage ?? {};
   const totalTokens = usage.total_tokens;
+  const hasLevels = detail.action === "buy";
+  const backtest = detail.backtest;
+  const backtestId = backtest?.id ?? detail.backtest_run_id;
+  const backtestMetrics = backtest?.metrics ?? {};
 
   return (
     <>
@@ -478,6 +613,21 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
             </h2>
             <p className="text-xs text-tradeo-muted">
               Tesis #{detail.id} · {fmtDate(detail.created_at)}
+            </p>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-tradeo-muted">
+              <span>
+                Datos al:{" "}
+                <span className="text-tradeo-text tabular-nums">
+                  {detail.as_of || "—"}
+                </span>
+              </span>
+              {detail.stale && (
+                <Badge
+                  label="STALE"
+                  tone="border-amber-500/40 bg-amber-500/10 text-amber-400"
+                  title="Datos desactualizados: el gate lo penaliza"
+                />
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -499,18 +649,32 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <MiniStat label="Confianza" value={fmtPct(detail.confidence)} />
-          <MiniStat label="Entrada" value={fmtMoney(detail.entry)} />
-          <MiniStat
-            label="Stop"
-            value={fmtMoney(detail.stop)}
-            tone="text-red-400"
-          />
-          <MiniStat
-            label="Objetivo"
-            value={fmtMoney(detail.target)}
-            tone="text-green-400"
-          />
-          <MiniStat label="R:R" value={fmtNum(detail.rr)} />
+          {hasLevels ? (
+            <>
+              <MiniStat label="Entrada" value={fmtMoney(detail.entry)} />
+              <MiniStat
+                label="Stop"
+                value={fmtMoney(detail.stop)}
+                tone="text-red-400"
+              />
+              <MiniStat
+                label="Objetivo"
+                value={fmtMoney(detail.target)}
+                tone="text-green-400"
+              />
+              <MiniStat label="R:R" value={fmtNum(detail.rr)} />
+            </>
+          ) : (
+            <div className="col-span-2 rounded-lg border border-tradeo-border bg-tradeo-bg p-3 sm:col-span-2 lg:col-span-4">
+              <p className="text-xs text-tradeo-muted">
+                Niveles de operación
+              </p>
+              <p className="mt-0.5 text-sm text-tradeo-muted">
+                Sin niveles de operación: la acción propuesta es{" "}
+                {action.label.toLowerCase()}.
+              </p>
+            </div>
+          )}
         </div>
 
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-tradeo-muted">
@@ -537,6 +701,15 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
               {fmtTokens(totalTokens)}
             </dd>
           </div>
+          <div className="flex items-center gap-1">
+            <dt>Contexto:</dt>
+            <dd
+              className="break-all font-mono text-tradeo-text"
+              title={detail.context_hash ?? undefined}
+            >
+              {shortHash(detail.context_hash)}
+            </dd>
+          </div>
         </dl>
 
         <div className="rounded-lg border border-tradeo-border bg-tradeo-bg p-3">
@@ -561,6 +734,70 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
           )}
         </div>
       </Card>
+
+      {backtest ? (
+        <Card className="p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 font-semibold text-tradeo-text">
+                <LineChart
+                  className="w-4 h-4 text-tradeo-accent"
+                  aria-hidden="true"
+                />
+                Backtest
+              </h2>
+              <p className="mt-0.5 text-xs text-tradeo-muted">
+                #{backtestId ?? "—"} · {backtest.strategy || "—"}
+              </p>
+            </div>
+            <Link
+              href="/backtest"
+              className="text-sm font-medium text-tradeo-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+            >
+              Ver backtest
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <MiniStat
+              label="Retorno total"
+              value={fmtPct(backtestMetrics.total_return)}
+              tone={toneClass(backtestMetrics.total_return)}
+            />
+            <MiniStat
+              label="Sharpe"
+              value={fmtNum(backtestMetrics.sharpe)}
+            />
+            <MiniStat
+              label="Max drawdown"
+              value={fmtPct(backtestMetrics.max_drawdown, 2)}
+              tone={drawdownTone(backtestMetrics.max_drawdown)}
+            />
+            <MiniStat
+              label="Deflated Sharpe (prob.)"
+              value={fmtPct(backtestMetrics.deflated_sharpe, 1)}
+            />
+          </div>
+          <p className="text-xs text-tradeo-muted">
+            data_hash{" "}
+            <span
+              className="break-all font-mono"
+              title={backtest.data_hash ?? undefined}
+            >
+              {shortHash(backtest.data_hash)}
+            </span>
+          </p>
+        </Card>
+      ) : (
+        <Card className="p-4">
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300">
+            <ShieldAlert
+              className="mt-0.5 w-4 h-4 shrink-0"
+              aria-hidden="true"
+            />
+            <p>Sin backtest: el gate no puede aprobar.</p>
+          </div>
+        </Card>
+      )}
 
       <Card className="p-5 space-y-2">
         <h2 className="font-semibold text-tradeo-text">Tesis</h2>
@@ -655,7 +892,7 @@ export default function AnalysisPage() {
   const [watchError, setWatchError] = useState(false);
   const [running, setRunning] = useState(false);
 
-  const [detail, setDetail] = useState<ThesisDetail | null>(null);
+  const [detail, setDetail] = useState<Thesis | null>(null);
   const [loadingThesisId, setLoadingThesisId] = useState<number | null>(null);
 
   const [theses, setTheses] = useState<ThesisSummary[]>([]);
@@ -752,22 +989,24 @@ export default function AnalysisPage() {
     setError(null);
     setNotice("");
     try {
-      const result = await api<ThesisDetail>("/api/analysis/run", {
+      const result = await api<Thesis>("/api/analysis/run", {
         method: "POST",
         body: JSON.stringify({ symbol: cleanSymbol }),
       });
       if (detailRequestRef.current !== requestId) return;
-      if (!result) {
+      const thesis = normalizeThesis(result);
+      if (!thesis) {
         setError({
-          message: "El servidor devolvió una respuesta vacía. Inténtalo de nuevo.",
+          message:
+            "La respuesta del análisis no es válida. Inténtalo de nuevo.",
         });
         return;
       }
       // El aviso de análisis termina con el POST; el refresco es independiente.
       setRunning(false);
-      setDetail(result);
-      setSymbol(result.symbol);
-      setNotice(`Tesis #${result.id} generada para ${result.symbol}.`);
+      setDetail(thesis);
+      setSymbol(thesis.symbol);
+      setNotice(`Tesis #${thesis.id} generada para ${thesis.symbol}.`);
       void loadTheses(true);
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
@@ -783,15 +1022,17 @@ export default function AnalysisPage() {
     setError(null);
     setNotice("");
     try {
-      const result = await api<ThesisDetail>(`/api/analysis/theses/${id}`);
+      const result = await api<Thesis>(`/api/analysis/theses/${id}`);
       if (detailRequestRef.current !== requestId) return;
-      if (!result) {
+      const thesis = normalizeThesis(result);
+      if (!thesis) {
         setError({
-          message: "El servidor devolvió una respuesta vacía. Inténtalo de nuevo.",
+          message:
+            "La respuesta del análisis no es válida. Inténtalo de nuevo.",
         });
         return;
       }
-      setDetail(result);
+      setDetail(thesis);
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
       setError(toUiError(err));
