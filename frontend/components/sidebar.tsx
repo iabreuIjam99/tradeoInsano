@@ -24,7 +24,7 @@ type NavItem = {
 const ITEMS: NavItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { key: "mision", label: "Misión", icon: ShieldAlert },
-  { key: "mesa", label: "Mesa", icon: Briefcase },
+  { key: "mesa", label: "Mesa", href: "/analysis", icon: Briefcase },
   { key: "portafolio", label: "Portafolio", icon: Building },
   { key: "tesis", label: "Tesis", icon: BookOpen },
   { key: "mercado", label: "Mercado", href: "/market", icon: BarChart3 },
