@@ -1,0 +1,112 @@
+"""Tests for the Telegram notifier."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.alerts.telegram import TelegramError, TelegramNotifier
+from app.services.secrets_store import SecretsStore
+
+
+class FakeResponse:
+    def __init__(self, status_code: int = 200) -> None:
+        self.status_code = status_code
+
+
+class FakeClient:
+    def __init__(self, response: FakeResponse | Exception) -> None:
+        self.response = response
+        self.calls: list[dict] = []
+        self.closed = False
+
+    def post(self, url, json=None):
+        self.calls.append({"url": url, "json": json})
+        if isinstance(self.response, Exception):
+            raise self.response
+        return self.response
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_telegram_send_success():
+    fake = FakeClient(FakeResponse(200))
+    notifier = TelegramNotifier(
+        "secret-token", "12345", client=fake
+    )
+
+    notifier.send("hola")
+
+    assert notifier.timeout == 10.0
+    call = fake.calls[0]
+    assert call["url"] == (
+        "https://api.telegram.org/botsecret-token/sendMessage"
+    )
+    assert call["json"] == {"chat_id": "12345", "text": "hola"}
+
+
+def test_telegram_http_failure_does_not_leak_token():
+    fake = FakeClient(FakeResponse(500))
+    notifier = TelegramNotifier(
+        "secret-token", "12345", client=fake
+    )
+
+    with pytest.raises(TelegramError) as exc:
+        notifier.send("hola")
+
+    assert "Telegram HTTP 500" in str(exc.value)
+    assert "secret-token" not in str(exc.value)
+
+
+def test_telegram_network_failure_does_not_leak_token():
+    fake = FakeClient(httpx.ConnectError("boom"))
+    notifier = TelegramNotifier(
+        "secret-token", "12345", client=fake
+    )
+
+    with pytest.raises(TelegramError) as exc:
+        notifier.send("hola")
+
+    assert "Telegram request failed" in str(exc.value)
+    assert "secret-token" not in str(exc.value)
+
+
+def test_telegram_from_settings_none_without_config(db_session):
+    assert TelegramNotifier.from_settings(db_session) is None
+
+
+def test_telegram_from_settings_requires_token_and_chat(db_session):
+    store = SecretsStore(db_session)
+    store.set("telegram.token", "token")
+    assert TelegramNotifier.from_settings(db_session) is None
+
+    store.set("telegram.chat_id", "42")
+    notifier = TelegramNotifier.from_settings(db_session)
+    assert notifier is not None
+    assert notifier.token == "token"
+    assert notifier.chat_id == "42"
+
+
+def test_telegram_close_only_owned_client(monkeypatch):
+    created = []
+
+    class FakeHttpxClient:
+        def __init__(self, timeout=None):
+            self.timeout = timeout
+            self.closed = False
+            created.append(self)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("app.alerts.telegram.httpx.Client", FakeHttpxClient)
+
+    owned = TelegramNotifier("token", "42")
+    owned.close()
+    assert created[0].closed is True
+
+    injected = FakeClient(FakeResponse(200))
+    external = TelegramNotifier("token", "42", client=injected)
+    external.close()
+    assert injected.closed is False
