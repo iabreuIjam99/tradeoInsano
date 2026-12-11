@@ -133,38 +133,70 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 function normalizeAlert(value: unknown): AlertItem | null {
-  if (!isRecord(value) || typeof value.id !== "number") return null;
+  if (!isRecord(value)) return null;
+  const {
+    id,
+    signal_id,
+    channel,
+    title,
+    body,
+    priority,
+    status,
+    created_at,
+    read_at,
+  } = value;
+  if (!isFiniteNumber(id) || !isFiniteNumber(signal_id)) return null;
+  if (
+    typeof channel !== "string" ||
+    typeof title !== "string" ||
+    typeof body !== "string" ||
+    typeof priority !== "string" ||
+    typeof status !== "string"
+  ) {
+    return null;
+  }
+  if (created_at !== null && typeof created_at !== "string") return null;
+  if (read_at !== null && typeof read_at !== "string") return null;
   return {
-    id: value.id,
-    signal_id: typeof value.signal_id === "number" ? value.signal_id : 0,
-    channel: typeof value.channel === "string" ? value.channel : "",
-    title: typeof value.title === "string" ? value.title : "Alerta",
-    body: typeof value.body === "string" ? value.body : "",
-    priority: typeof value.priority === "string" ? value.priority : "normal",
-    status: typeof value.status === "string" ? value.status : "",
-    created_at:
-      typeof value.created_at === "string" ? value.created_at : null,
-    read_at: typeof value.read_at === "string" ? value.read_at : null,
+    id,
+    signal_id,
+    channel,
+    title,
+    body,
+    priority,
+    status,
+    created_at,
+    read_at,
   };
 }
 
-function normalizeAlerts(value: unknown): AlertItem[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map(normalizeAlert)
-    .filter((item): item is AlertItem => item !== null);
+function normalizeAlerts(value: unknown): AlertItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: AlertItem[] = [];
+  for (const item of value) {
+    const alert = normalizeAlert(item);
+    if (!alert) return null;
+    rows.push(alert);
+  }
+  return rows;
 }
 
 function normalizeSettings(value: unknown): AlertSettings | null {
-  if (!isRecord(value) || typeof value.enabled !== "boolean") return null;
-  return {
-    enabled: value.enabled,
-    max_per_day:
-      typeof value.max_per_day === "number" ? value.max_per_day : 3,
-    cooldown_days:
-      typeof value.cooldown_days === "number" ? value.cooldown_days : 3,
-  };
+  if (!isRecord(value)) return null;
+  const { enabled, max_per_day, cooldown_days } = value;
+  if (
+    typeof enabled !== "boolean" ||
+    !isFiniteNumber(max_per_day) ||
+    !isFiniteNumber(cooldown_days)
+  ) {
+    return null;
+  }
+  return { enabled, max_per_day, cooldown_days };
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +210,31 @@ function Badge({ label, tone }: { label: string; tone: string }) {
     >
       {label}
     </span>
+  );
+}
+
+function FeedbackBanner({ feedback }: { feedback: Feedback }) {
+  return (
+    <div
+      className={`rounded-lg border p-3 text-sm ${
+        feedback.kind === "ok"
+          ? "border-green-500/30 bg-green-500/10 text-green-400"
+          : "border-red-500/30 bg-red-500/10 text-red-400"
+      }`}
+      role={feedback.kind === "ok" ? "status" : "alert"}
+    >
+      <p>{feedback.message}</p>
+      {feedback.detail && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs opacity-80">
+            Detalle técnico
+          </summary>
+          <p className="mt-1 break-all font-mono text-xs opacity-80">
+            {feedback.detail}
+          </p>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -200,7 +257,13 @@ export default function AlertsPage() {
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [marking, setMarking] = useState<number | "all" | null>(null);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [listFeedback, setListFeedback] = useState<Feedback | null>(null);
+  const [settingsFeedback, setSettingsFeedback] =
+    useState<Feedback | null>(null);
+  const [settingsFieldErrors, setSettingsFieldErrors] = useState<{
+    max?: string;
+    cooldown?: string;
+  }>({});
 
   const alertsRequestRef = useRef(0);
   const settingsRequestRef = useRef(0);
@@ -209,12 +272,21 @@ export default function AlertsPage() {
     const requestId = ++alertsRequestRef.current;
     setAlertsStatus("loading");
     setAlertsError(null);
+    setListFeedback(null);
     try {
       const data = await api<unknown>("/api/alerts?limit=50");
       if (alertsRequestRef.current !== requestId) return;
       const rows = normalizeAlerts(
         isRecord(data) ? data.notifications : undefined,
       );
+      if (!rows) {
+        setAlertsError({
+          message:
+            "La respuesta de alertas no es válida. Inténtalo de nuevo.",
+        });
+        setAlertsStatus("error");
+        return;
+      }
       setAlerts(rows);
       setAlertsStatus("ready");
     } catch (err) {
@@ -228,6 +300,8 @@ export default function AlertsPage() {
     const requestId = ++settingsRequestRef.current;
     setSettingsStatus("loading");
     setSettingsError(null);
+    setSettingsFeedback(null);
+    setSettingsFieldErrors({});
     try {
       const data = await api<unknown>("/api/alerts/settings");
       if (settingsRequestRef.current !== requestId) return;
@@ -260,11 +334,20 @@ export default function AlertsPage() {
 
   const markRead = async (id: number) => {
     setMarking(id);
-    setFeedback(null);
+    setListFeedback(null);
     try {
-      await api<{ ok: boolean }>(`/api/alerts/${id}/read`, {
+      const data = await api<unknown>(`/api/alerts/${id}/read`, {
         method: "POST",
       });
+      if (!isRecord(data) || data.ok !== true) {
+        await loadAlerts();
+        setListFeedback({
+          kind: "error",
+          message:
+            "La respuesta de la alerta no es válida; la lista se ha actualizado.",
+        });
+        return;
+      }
       const now = new Date().toISOString();
       setAlerts((prev) =>
         prev.map((item) =>
@@ -273,10 +356,22 @@ export default function AlertsPage() {
             : item,
         ),
       );
-      setFeedback({ kind: "ok", message: "Alerta marcada como leída." });
+      setListFeedback({
+        kind: "ok",
+        message: "Alerta marcada como leída.",
+      });
     } catch (err) {
       const ui = toUiError(err);
-      setFeedback({
+      if (ui.message === "La alerta ya no existe.") {
+        // El 404 deja la lista obsoleta: se recarga y se avisa después.
+        await loadAlerts();
+        setListFeedback({
+          kind: "error",
+          message: "La alerta ya no existía; la lista se ha actualizado.",
+        });
+        return;
+      }
+      setListFeedback({
         kind: "error",
         message: ui.message,
         detail: ui.detail,
@@ -288,20 +383,28 @@ export default function AlertsPage() {
 
   const markAll = async () => {
     setMarking("all");
-    setFeedback(null);
+    setListFeedback(null);
     try {
-      const data = await api<{ updated: number }>("/api/alerts/read-all", {
+      const data = await api<unknown>("/api/alerts/read-all", {
         method: "POST",
       });
+      if (!isRecord(data) || !isFiniteNumber(data.updated)) {
+        await loadAlerts();
+        setListFeedback({
+          kind: "error",
+          message:
+            "La respuesta de marcado no es válida; la lista se ha actualizado.",
+        });
+        return;
+      }
       const now = new Date().toISOString();
       setAlerts((prev) =>
         prev.map((item) =>
           item.read_at ? item : { ...item, read_at: now },
         ),
       );
-      const updated =
-        typeof data?.updated === "number" ? data.updated : 0;
-      setFeedback({
+      const updated = data.updated;
+      setListFeedback({
         kind: "ok",
         message:
           updated === 1
@@ -310,7 +413,7 @@ export default function AlertsPage() {
       });
     } catch (err) {
       const ui = toUiError(err);
-      setFeedback({
+      setListFeedback({
         kind: "error",
         message: ui.message,
         detail: ui.detail,
@@ -322,41 +425,37 @@ export default function AlertsPage() {
 
   const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const errors: { max?: string; cooldown?: string } = {};
     const maxRaw = maxPerDay.trim();
     if (maxRaw === "") {
-      setFeedback({
-        kind: "error",
-        message: "El máximo por día es obligatorio.",
-      });
-      return;
-    }
-    const max = Number(maxRaw.replace(",", "."));
-    if (!Number.isInteger(max) || max < 0 || max > 100) {
-      setFeedback({
-        kind: "error",
-        message: "El máximo por día debe ser un entero entre 0 y 100.",
-      });
-      return;
+      errors.max = "El máximo por día es obligatorio.";
+    } else {
+      const max = Number(maxRaw.replace(",", "."));
+      if (!Number.isInteger(max) || max < 0 || max > 100) {
+        errors.max = "Debe ser un entero entre 0 y 100.";
+      }
     }
     const cooldownRaw = cooldownDays.trim();
     if (cooldownRaw === "") {
-      setFeedback({
-        kind: "error",
-        message: "El cooldown es obligatorio.",
-      });
-      return;
+      errors.cooldown = "El cooldown es obligatorio.";
+    } else {
+      const cooldown = Number(cooldownRaw.replace(",", "."));
+      if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > 365) {
+        errors.cooldown = "Debe ser un entero entre 0 y 365 días.";
+      }
     }
-    const cooldown = Number(cooldownRaw.replace(",", "."));
-    if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > 365) {
-      setFeedback({
-        kind: "error",
-        message: "El cooldown debe ser un entero entre 0 y 365 días.",
-      });
+    if (errors.max || errors.cooldown) {
+      setSettingsFieldErrors(errors);
+      setSettingsFeedback(null);
       return;
     }
 
+    const max = Number(maxRaw.replace(",", "."));
+    const cooldown = Number(cooldownRaw.replace(",", "."));
+
     setSavingSettings(true);
-    setFeedback(null);
+    setSettingsFieldErrors({});
+    setSettingsFeedback(null);
     try {
       const data = await api<unknown>("/api/alerts/settings", {
         method: "PUT",
@@ -368,7 +467,7 @@ export default function AlertsPage() {
       });
       const normalized = normalizeSettings(data);
       if (!normalized) {
-        setFeedback({
+        setSettingsFeedback({
           kind: "error",
           message:
             "La respuesta de preferencias no es válida. Inténtalo de nuevo.",
@@ -378,13 +477,13 @@ export default function AlertsPage() {
       setEnabled(normalized.enabled);
       setMaxPerDay(String(normalized.max_per_day));
       setCooldownDays(String(normalized.cooldown_days));
-      setFeedback({
+      setSettingsFeedback({
         kind: "ok",
         message: "Preferencias de alertas guardadas.",
       });
     } catch (err) {
       const ui = toUiError(err);
-      setFeedback({
+      setSettingsFeedback({
         kind: "error",
         message: ui.message,
         detail: ui.detail,
@@ -394,7 +493,10 @@ export default function AlertsPage() {
     }
   };
 
-  const unreadCount = alerts.filter((item) => !item.read_at).length;
+  const unreadInApp = alerts.filter(
+    (item) => item.channel === "inapp" && !item.read_at,
+  ).length;
+  const unreadTotal = alerts.filter((item) => !item.read_at).length;
 
   return (
     <div className="space-y-6">
@@ -411,31 +513,8 @@ export default function AlertsPage() {
         </p>
       </div>
 
-      {feedback && (
-        <div
-          className={`rounded-lg border p-3 text-sm ${
-            feedback.kind === "ok"
-              ? "border-green-500/30 bg-green-500/10 text-green-400"
-              : "border-red-500/30 bg-red-500/10 text-red-400"
-          }`}
-          role={feedback.kind === "ok" ? "status" : "alert"}
-        >
-          <p>{feedback.message}</p>
-          {feedback.detail && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs opacity-80">
-                Detalle técnico
-              </summary>
-              <p className="mt-1 break-all font-mono text-xs opacity-80">
-                {feedback.detail}
-              </p>
-            </details>
-          )}
-        </div>
-      )}
-
       <div className="grid gap-6 xl:grid-cols-3">
-        <Card className="p-5 space-y-3 xl:col-span-2">
+        <Card className="order-2 space-y-3 p-5 xl:order-1 xl:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bell
@@ -445,9 +524,14 @@ export default function AlertsPage() {
               <h2 className="font-semibold text-tradeo-text">
                 Notificaciones
               </h2>
-              {unreadCount > 0 && (
+              {unreadInApp > 0 && (
                 <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-400">
-                  {unreadCount} sin leer
+                  {unreadInApp} en app sin leer
+                </span>
+              )}
+              {unreadTotal > 0 && (
+                <span className="text-xs text-tradeo-muted">
+                  {unreadTotal} sin leer en total
                 </span>
               )}
             </div>
@@ -456,12 +540,15 @@ export default function AlertsPage() {
               variant="ghost"
               className="px-2.5 py-1.5"
               onClick={() => void markAll()}
-              disabled={marking !== null || unreadCount === 0}
+              disabled={marking !== null || unreadTotal === 0}
+              aria-label="Marcar todas las alertas como leídas"
             >
               <CheckCheck className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
               {marking === "all" ? "Marcando..." : "Marcar todas"}
             </Button>
           </div>
+
+          {listFeedback && <FeedbackBanner feedback={listFeedback} />}
 
           {alertsStatus === "loading" ? (
             <p className="text-sm text-tradeo-muted" role="status">
@@ -574,6 +661,7 @@ export default function AlertsPage() {
                           className="px-2.5 py-1.5"
                           onClick={() => void markRead(alert.id)}
                           disabled={marking !== null}
+                          aria-label={`Marcar como leída: ${alert.title}`}
                         >
                           {marking === alert.id
                             ? "Marcando..."
@@ -594,7 +682,7 @@ export default function AlertsPage() {
           </p>
         </Card>
 
-        <Card className="p-5 h-fit space-y-4">
+        <Card className="order-1 h-fit space-y-4 p-5 xl:order-2">
           <div className="flex items-center gap-2">
             <RefreshCw
               className="w-4 h-4 text-tradeo-accent"
@@ -635,7 +723,12 @@ export default function AlertsPage() {
               </Button>
             </div>
           ) : (
-            <form onSubmit={saveSettings} noValidate className="space-y-4">
+            <form
+              onSubmit={saveSettings}
+              noValidate
+              aria-busy={savingSettings}
+              className="space-y-4"
+            >
               <label className="flex items-start gap-3">
                 <input
                   type="checkbox"
@@ -671,13 +764,41 @@ export default function AlertsPage() {
                     max={100}
                     step={1}
                     value={maxPerDay}
-                    onChange={(event) =>
-                      setMaxPerDay(event.currentTarget.value)
-                    }
+                    onChange={(event) => {
+                      setMaxPerDay(event.currentTarget.value);
+                      if (settingsFieldErrors.max) {
+                        setSettingsFieldErrors((prev) => ({
+                          ...prev,
+                          max: undefined,
+                        }));
+                      }
+                    }}
                     disabled={savingSettings}
+                    aria-invalid={
+                      settingsFieldErrors.max ? true : undefined
+                    }
+                    aria-describedby={
+                      settingsFieldErrors.max
+                        ? "alerts-max-per-day-error"
+                        : "alerts-max-per-day-help"
+                    }
                     className={INPUT_CLASS}
                   />
-                  <p className="text-xs text-tradeo-muted">Entre 0 y 100.</p>
+                  {settingsFieldErrors.max ? (
+                    <p
+                      id="alerts-max-per-day-error"
+                      className="text-sm text-red-400"
+                    >
+                      {settingsFieldErrors.max}
+                    </p>
+                  ) : (
+                    <p
+                      id="alerts-max-per-day-help"
+                      className="text-xs text-tradeo-muted"
+                    >
+                      Entre 0 y 100.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -694,13 +815,41 @@ export default function AlertsPage() {
                     max={365}
                     step={1}
                     value={cooldownDays}
-                    onChange={(event) =>
-                      setCooldownDays(event.currentTarget.value)
-                    }
+                    onChange={(event) => {
+                      setCooldownDays(event.currentTarget.value);
+                      if (settingsFieldErrors.cooldown) {
+                        setSettingsFieldErrors((prev) => ({
+                          ...prev,
+                          cooldown: undefined,
+                        }));
+                      }
+                    }}
                     disabled={savingSettings}
+                    aria-invalid={
+                      settingsFieldErrors.cooldown ? true : undefined
+                    }
+                    aria-describedby={
+                      settingsFieldErrors.cooldown
+                        ? "alerts-cooldown-days-error"
+                        : "alerts-cooldown-days-help"
+                    }
                     className={INPUT_CLASS}
                   />
-                  <p className="text-xs text-tradeo-muted">Entre 0 y 365.</p>
+                  {settingsFieldErrors.cooldown ? (
+                    <p
+                      id="alerts-cooldown-days-error"
+                      className="text-sm text-red-400"
+                    >
+                      {settingsFieldErrors.cooldown}
+                    </p>
+                  ) : (
+                    <p
+                      id="alerts-cooldown-days-help"
+                      className="text-xs text-tradeo-muted"
+                    >
+                      Entre 0 y 365.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -714,6 +863,10 @@ export default function AlertsPage() {
                   : "Guardar preferencias"}
               </Button>
             </form>
+          )}
+
+          {settingsFeedback && (
+            <FeedbackBanner feedback={settingsFeedback} />
           )}
 
           <p className="text-xs text-tradeo-muted">

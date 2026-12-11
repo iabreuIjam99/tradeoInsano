@@ -285,8 +285,9 @@ export default function DashboardPage() {
       </div>
 
       <p className="text-xs text-tradeo-muted">
-        Fase 0: el ciclo diario es un stub y no ejecuta órdenes. Se programará
-        de lunes a viernes a las 18:15 (America/Santo_Domingo).
+        Fase 4: el ciclo diario analiza, abre posiciones simuladas y genera
+        alertas. No ejecuta órdenes reales; se programa de lunes a viernes a
+        las 18:15 (America/Santo_Domingo).
       </p>
     </div>
   );

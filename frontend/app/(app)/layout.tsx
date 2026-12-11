@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { getToken } from "@/lib/auth";
 import { NAV_ITEMS, Sidebar } from "@/components/sidebar";
@@ -15,6 +15,7 @@ export default function AppLayout({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -101,16 +102,26 @@ export default function AppLayout({
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto px-4 space-y-1">
-              {NAV_ITEMS.filter((item) => item.href).map((item) => (
-                <Link
-                  key={item.key}
-                  href={item.href as string}
-                  onClick={() => setDrawerOpen(false)}
-                  className="block px-3 py-2 rounded-lg text-sm font-medium text-tradeo-text hover:bg-[#151519] focus-visible:ring-1 focus-visible:ring-tradeo-accent"
-                >
-                  {item.label}
-                </Link>
-              ))}
+              {NAV_ITEMS.filter((item) => item.href).map((item) => {
+                const href = item.href as string;
+                const active =
+                  pathname === href || pathname.startsWith(`${href}/`);
+                return (
+                  <Link
+                    key={item.key}
+                    href={href}
+                    onClick={() => setDrawerOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={`block rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? "bg-[#151519] text-tradeo-accent"
+                        : "text-tradeo-text hover:bg-[#151519] hover:text-tradeo-accent"
+                    } focus-visible:ring-1 focus-visible:ring-tradeo-accent`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
             </nav>
           </aside>
         </div>

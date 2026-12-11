@@ -134,46 +134,81 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function normalizePosition(value: unknown): Position | null {
-  if (!isRecord(value) || typeof value.symbol !== "string") return null;
+  if (!isRecord(value)) return null;
+  const {
+    symbol,
+    quantity,
+    entry_price,
+    current_price,
+    market_value,
+    unrealized_pnl,
+    stop,
+    target,
+    thesis_id,
+    status,
+  } = value;
+  if (typeof symbol !== "string" || symbol.trim() === "") return null;
+  if (
+    !isFiniteNumber(quantity) ||
+    !isFiniteNumber(entry_price) ||
+    !isFiniteNumber(current_price) ||
+    !isFiniteNumber(market_value) ||
+    !isFiniteNumber(unrealized_pnl) ||
+    !isFiniteNumber(stop) ||
+    !isFiniteNumber(target)
+  ) {
+    return null;
+  }
+  if (thesis_id !== null && !isFiniteNumber(thesis_id)) return null;
+  if (typeof status !== "string") return null;
   return {
-    symbol: value.symbol,
-    quantity: toNumber(value.quantity),
-    entry_price: toNumber(value.entry_price),
-    current_price: toNumber(value.current_price),
-    market_value: toNumber(value.market_value),
-    unrealized_pnl: toNumber(value.unrealized_pnl),
-    stop: toNumber(value.stop),
-    target: toNumber(value.target),
-    thesis_id:
-      typeof value.thesis_id === "number" ? value.thesis_id : null,
-    status: typeof value.status === "string" ? value.status : "open",
+    symbol,
+    quantity,
+    entry_price,
+    current_price,
+    market_value,
+    unrealized_pnl,
+    stop,
+    target,
+    thesis_id,
+    status,
   };
 }
 
 function normalizePortfolio(value: unknown): PortfolioSnapshot | null {
-  if (!isRecord(value)) return null;
-  const account = isRecord(value.account) ? value.account : {};
-  const positions = Array.isArray(value.positions)
-    ? value.positions
-        .map(normalizePosition)
-        .filter((item): item is Position => item !== null)
-    : [];
+  if (!isRecord(value) || !isRecord(value.account)) return null;
+  if (typeof value.simulated !== "boolean") return null;
+  if (!Array.isArray(value.positions)) return null;
+  const { initial_cash, cash } = value.account;
+  if (!isFiniteNumber(initial_cash) || !isFiniteNumber(cash)) return null;
+  if (
+    !isFiniteNumber(value.equity) ||
+    !isFiniteNumber(value.pnl_total) ||
+    !isFiniteNumber(value.return_pct) ||
+    !isFiniteNumber(value.realized_pnl) ||
+    !isFiniteNumber(value.unrealized_pnl)
+  ) {
+    return null;
+  }
+  const positions: Position[] = [];
+  for (const item of value.positions) {
+    const position = normalizePosition(item);
+    if (!position) return null;
+    positions.push(position);
+  }
   return {
-    simulated: value.simulated !== false,
-    account: {
-      initial_cash: toNumber(account.initial_cash),
-      cash: toNumber(account.cash),
-    },
-    equity: toNumber(value.equity),
-    pnl_total: toNumber(value.pnl_total),
-    return_pct: toNumber(value.return_pct),
-    realized_pnl: toNumber(value.realized_pnl),
-    unrealized_pnl: toNumber(value.unrealized_pnl),
+    simulated: value.simulated,
+    account: { initial_cash, cash },
+    equity: value.equity,
+    pnl_total: value.pnl_total,
+    return_pct: value.return_pct,
+    realized_pnl: value.realized_pnl,
+    unrealized_pnl: value.unrealized_pnl,
     positions,
   };
 }
@@ -236,6 +271,7 @@ export default function PortfolioPage() {
   const [loadError, setLoadError] = useState<UiError | null>(null);
 
   const [initialCash, setInitialCash] = useState("10000");
+  const [cashError, setCashError] = useState("");
   const [resetting, setResetting] = useState(false);
   const [actionError, setActionError] = useState<UiError | null>(null);
   const [notice, setNotice] = useState("");
@@ -246,6 +282,9 @@ export default function PortfolioPage() {
     const requestId = ++requestRef.current;
     setStatus("loading");
     setLoadError(null);
+    setActionError(null);
+    setNotice("");
+    setCashError("");
     try {
       const data = await api<unknown>("/api/portfolio");
       if (requestRef.current !== requestId) return;
@@ -276,18 +315,19 @@ export default function PortfolioPage() {
 
   const reset = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setActionError(null);
+    setNotice("");
     const raw = initialCash.trim();
     if (raw === "") {
-      setActionError({ message: "El capital inicial es obligatorio." });
+      setCashError("El capital inicial es obligatorio.");
       return;
     }
     const cash = Number(raw.replace(",", "."));
     if (!Number.isFinite(cash) || cash <= 0) {
-      setActionError({
-        message: "El capital inicial debe ser un número mayor que cero.",
-      });
+      setCashError("El capital inicial debe ser un número mayor que cero.");
       return;
     }
+    setCashError("");
     const confirmed = window.confirm(
       `¿Reiniciar la cartera simulada con ${fmtMoney(cash)}? Se borrarán todas las posiciones y el historial de P&L.`,
     );
@@ -314,6 +354,8 @@ export default function PortfolioPage() {
       setSnapshot(normalized);
       setStatus("ready");
       setLoadError(null);
+      setActionError(null);
+      setCashError("");
       setNotice(
         `Cartera reiniciada con ${fmtMoney(normalized.account.initial_cash)}.`,
       );
@@ -352,33 +394,6 @@ export default function PortfolioPage() {
           Actualizar
         </Button>
       </div>
-
-      {actionError && (
-        <div
-          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
-          role="alert"
-        >
-          <p>{actionError.message}</p>
-          {actionError.detail && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-red-300/80">
-                Detalle técnico
-              </summary>
-              <p className="mt-1 break-all font-mono text-xs text-red-300/80">
-                {actionError.detail}
-              </p>
-            </details>
-          )}
-        </div>
-      )}
-      {notice && (
-        <div
-          className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
-          role="status"
-        >
-          {notice}
-        </div>
-      )}
 
       {status === "loading" ? (
         <p className="text-sm text-tradeo-muted" role="status">
@@ -468,26 +483,26 @@ export default function PortfolioPage() {
                 </caption>
                 <thead className="bg-tradeo-bg text-tradeo-muted">
                   <tr>
-                    <th className="px-4 py-2 text-left font-medium">Símbolo</th>
-                    <th className="px-4 py-2 text-right font-medium">
+                    <th scope="col" className="px-4 py-2 text-left font-medium">Símbolo</th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
                       Cantidad
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
                       Entrada
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
                       Actual
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">Valor</th>
-                    <th className="px-4 py-2 text-right font-medium">
+                    <th scope="col" className="px-4 py-2 text-right font-medium">Valor</th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
                       P&L no realizado
                     </th>
-                    <th className="px-4 py-2 text-right font-medium">Stop</th>
-                    <th className="px-4 py-2 text-right font-medium">
+                    <th scope="col" className="px-4 py-2 text-right font-medium">Stop</th>
+                    <th scope="col" className="px-4 py-2 text-right font-medium">
                       Objetivo
                     </th>
-                    <th className="px-4 py-2 text-left font-medium">Tesis</th>
-                    <th className="px-4 py-2 text-left font-medium">Estado</th>
+                    <th scope="col" className="px-4 py-2 text-left font-medium">Tesis</th>
+                    <th scope="col" className="px-4 py-2 text-left font-medium">Estado</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -538,10 +553,10 @@ export default function PortfolioPage() {
                           {position.thesis_id !== null ? (
                             <Link
                               href="/analysis"
+                              aria-label={`Abrir la Mesa de análisis (tesis ${position.thesis_id})`}
                               className="text-tradeo-accent hover:underline"
-                              title="Abrir la Mesa de análisis"
                             >
-                              #{position.thesis_id}
+                              Ver en Mesa
                             </Link>
                           ) : (
                             <span className="text-tradeo-muted">—</span>
@@ -571,7 +586,8 @@ export default function PortfolioPage() {
             <form
               onSubmit={reset}
               noValidate
-              className="flex flex-col gap-3 sm:flex-row sm:items-end"
+              aria-busy={resetting}
+              className="flex flex-col gap-3 sm:flex-row sm:items-start"
             >
               <div className="w-full sm:max-w-xs">
                 <Field
@@ -579,8 +595,13 @@ export default function PortfolioPage() {
                   id="portfolio-initial-cash"
                   type="number"
                   value={initialCash}
-                  onChange={setInitialCash}
+                  onChange={(value) => {
+                    setInitialCash(value);
+                    if (cashError) setCashError("");
+                    if (actionError) setActionError(null);
+                  }}
                   disabled={resetting}
+                  error={cashError || undefined}
                   helper="USD. Debe ser mayor que cero."
                 />
               </div>
@@ -594,6 +615,33 @@ export default function PortfolioPage() {
                 {resetting ? "Reiniciando..." : "Reiniciar cartera"}
               </Button>
             </form>
+
+            {actionError && (
+              <div
+                className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+                role="alert"
+              >
+                <p>{actionError.message}</p>
+                {actionError.detail && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs text-red-300/80">
+                      Detalle técnico
+                    </summary>
+                    <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                      {actionError.detail}
+                    </p>
+                  </details>
+                )}
+              </div>
+            )}
+            {notice && (
+              <div
+                className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
+                role="status"
+              >
+                {notice}
+              </div>
+            )}
           </Card>
         </>
       ) : (

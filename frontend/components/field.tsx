@@ -30,6 +30,9 @@ export function Field({
   list,
 }: FieldProps) {
   const showSecret = secret && value.length > 0;
+  const errorId = `${id}-error`;
+  const helperId = `${id}-helper`;
+  const describedBy = error ? errorId : helper ? helperId : undefined;
 
   return (
     <div className="space-y-1.5">
@@ -45,12 +48,18 @@ export function Field({
         disabled={disabled}
         placeholder={showSecret ? "••••" : placeholder}
         list={list}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
         className="w-full rounded-lg border border-tradeo-border bg-tradeo-bg text-tradeo-text placeholder-tradeo-muted/70 text-sm px-3 py-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
       />
       {error ? (
-        <p className="text-sm text-red-400">{error}</p>
+        <p id={errorId} className="text-sm text-red-400">
+          {error}
+        </p>
       ) : helper ? (
-        <p className="text-sm text-tradeo-muted">{helper}</p>
+        <p id={helperId} className="text-sm text-tradeo-muted">
+          {helper}
+        </p>
       ) : null}
     </div>
   );
