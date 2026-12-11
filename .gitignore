@@ -23,6 +23,9 @@ keys/
 # Agent scratch (SDD ledger, briefs, reports)
 .superpowers/
 
+# Generated logs
+logs/
+
 # OS
 Thumbs.db
 .DS_Store
