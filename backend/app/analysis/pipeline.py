@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.analysis.context import ContextError, build_context
+from app.analysis.context import build_context
 from app.analysis.gate import evaluate_thesis
 from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
@@ -236,10 +236,7 @@ def _dump(value: object) -> str:
 
 def run_analysis(db, symbol: str, llm) -> ThesisResult:
     """Run two role calls plus synthesis, gate, persist and return the thesis."""
-    try:
-        context = build_context(db, symbol)
-    except ContextError as exc:
-        raise AnalysisError(str(exc)) from exc
+    context = build_context(db, symbol)
 
     usage = {key: 0 for key in _USAGE_KEYS}
     model = ""
