@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import math
-from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
 from app.alerts.telegram import TelegramNotifier
-from app.core.config import settings
-from app.core.timeutils import today_local
+from app.core.timeutils import local_day_range_utc, today_local
 from app.models.bar import Bar
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
@@ -54,13 +52,7 @@ def _close_on_or_before(db, symbol: str, day: date) -> float | None:
 
 
 def _local_range(start: date, end: date) -> tuple[datetime, datetime]:
-    tz = ZoneInfo(settings.app_tz)
-    local_start = datetime.combine(start, time.min, tzinfo=tz)
-    local_end = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz)
-    return (
-        local_start.astimezone(UTC).replace(tzinfo=None),
-        local_end.astimezone(UTC).replace(tzinfo=None),
-    )
+    return local_day_range_utc(start, end)
 
 
 def _count_between(db, model, start: date, end: date) -> int:

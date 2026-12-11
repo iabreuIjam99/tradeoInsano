@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -13,6 +14,7 @@ from app.models.report import Report
 from app.models.signal import Signal
 from app.reports import cli
 from app.reports.csv_export import export_signals_csv, export_trades_csv
+from app.reports.engine import generate_report
 
 TRADE_HEADER = [
     "symbol",
@@ -55,7 +57,7 @@ def add_closed(
             symbol=symbol,
             quantity=2.0,
             entry_price=100.0,
-            entry_date=exit_date - (exit_date - exit_date),
+            entry_date=exit_date - timedelta(days=1),
             stop=90.0,
             target=120.0,
             thesis_id=3,
@@ -69,9 +71,10 @@ def add_closed(
     db.commit()
 
 
-def test_trades_csv_headers_rows_and_range(db_session):
-    add_closed(db_session, "AAPL", date(2025, 1, 3), 10.0)
-    add_closed(db_session, "MSFT", date(2025, 1, 10), 20.0)
+def test_trades_csv_headers_and_rows(db_session):
+    add_closed(db_session, "AAPL", date(2025, 1, 1), 10.0)
+    add_closed(db_session, "MSFT", date(2025, 1, 5), 20.0)
+    add_closed(db_session, "OUT", date(2025, 1, 10), 30.0)
 
     text = export_trades_csv(
         db_session, start=date(2025, 1, 1), end=date(2025, 1, 5)
@@ -79,20 +82,26 @@ def test_trades_csv_headers_rows_and_range(db_session):
     rows = list(csv.reader(io.StringIO(text)))
 
     assert rows[0] == TRADE_HEADER
-    assert len(rows) == 2
-    row = rows[1]
-    assert row[0] == "AAPL"
-    assert row[2] == "2025-01-03"
-    assert row[6] == "2025-01-03"
-    assert row[9] == "3"
-    assert row[10] == ""
-    assert row[11] == "closed"
-    assert "2025-01-03" in text
+    assert len(rows) == 3
+    assert rows[1][0] == "AAPL"
+    assert rows[2][0] == "MSFT"
+    assert rows[1][1] == "2.0"
+    assert rows[1][2] == "2024-12-31"
+    assert rows[1][3] == "100.0"
+    assert rows[1][6] == "2025-01-01"
+    assert rows[1][7] == "105.0"
+    assert rows[1][8] == "10.0"
+    assert rows[1][9] == "3"
+    assert rows[1][10] == ""
+    assert rows[1][11] == "closed"
+    assert "2025-01-01" in text
+    assert "2025-01-05" in text
+    assert "OUT" not in text
     assert "$" not in text
     assert "\r" not in text
 
 
-def test_signals_csv_headers_and_values(db_session):
+def test_signals_csv(db_session):
     db_session.add(
         Signal(
             thesis_id=4,
@@ -124,7 +133,40 @@ def test_signals_csv_headers_and_values(db_session):
     assert "$" not in text
 
 
-def test_csv_empty_has_only_header_and_newline(db_session):
+def test_signals_csv_local_day_matches_report_count(db_session):
+    db_session.add(
+        Signal(
+            thesis_id=1,
+            symbol="AAPL",
+            action="buy",
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            confidence=0.7,
+            size_qty=1.0,
+            risk_dollars=10.0,
+            dedupe_key="AAPL:buy:local",
+            status="created",
+            created_at=datetime(2025, 1, 3, 1, 0),
+        )
+    )
+    db_session.commit()
+
+    local_day = export_signals_csv(
+        db_session, start=date(2025, 1, 2), end=date(2025, 1, 2)
+    )
+    next_day = export_signals_csv(
+        db_session, start=date(2025, 1, 3), end=date(2025, 1, 3)
+    )
+    report = generate_report(db_session, "daily", as_of=date(2025, 1, 2))
+    summary = json.loads(report.summary_json)
+
+    assert len(list(csv.reader(io.StringIO(local_day)))) == 2
+    assert len(list(csv.reader(io.StringIO(next_day)))) == 1
+    assert summary["signals"] == 1
+
+
+def test_csv_empty(db_session):
     trades = export_trades_csv(db_session)
     signals = export_signals_csv(db_session)
 
@@ -132,7 +174,7 @@ def test_csv_empty_has_only_header_and_newline(db_session):
     assert signals == ",".join(SIGNAL_HEADER) + "\n"
 
 
-def test_cli_invalid_kind_exits_2():
+def test_cli_invalid_kind():
     with pytest.raises(SystemExit) as exc:
         cli.main(["report", "--kind", "bad"])
 

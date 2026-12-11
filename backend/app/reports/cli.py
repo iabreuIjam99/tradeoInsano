@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import ExitStack
 from datetime import date
 
 from app.alerts.telegram import TelegramNotifier
@@ -39,44 +40,46 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.command != "report":
-        return 2
-
-    db = SessionLocal()
-    notifier = None
-    try:
-        if args.send:
-            notifier = TelegramNotifier.from_settings(db)
-        report = generate_report(
-            db,
-            args.kind,
-            as_of=args.as_of,
-            send=args.send,
-            notifier=notifier,
-        )
+    db = None
+    with ExitStack() as stack:
         try:
-            summary = json.loads(report.summary_json)
-        except (TypeError, ValueError):
-            summary = {}
-        ret = summary.get("return_pct")
-        ret_text = (
-            f"{ret * 100:.2f}%"
-            if isinstance(ret, (int, float))
-            else "n/d"
-        )
-        print(
-            f"Reporte {report.kind} "
-            f"{report.period_end.isoformat()} · retorno {ret_text} "
-            f"· id {report.id}"
-        )
-        return 0
-    except Exception as exc:  # noqa: BLE001 - CLI boundary
-        print(f"Error generando el reporte: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        if notifier is not None:
-            notifier.close()
-        db.close()
+            db = SessionLocal()
+            if db is None:
+                raise RuntimeError("database session unavailable")
+            stack.callback(db.close)
+            notifier = None
+            if args.send:
+                notifier = TelegramNotifier.from_settings(db)
+                if notifier is not None:
+                    stack.callback(notifier.close)
+            report = generate_report(
+                db,
+                args.kind,
+                as_of=args.as_of,
+                send=args.send,
+                notifier=notifier,
+            )
+            try:
+                summary = json.loads(report.summary_json)
+            except (TypeError, ValueError):
+                summary = {}
+            ret = summary.get("return_pct")
+            ret_text = (
+                f"{ret * 100:.2f}%"
+                if isinstance(ret, (int, float))
+                else "n/d"
+            )
+            print(
+                f"Reporte {report.kind} "
+                f"{report.period_end.isoformat()} | retorno {ret_text} "
+                f"| id {report.id}"
+            )
+            return 0
+        except Exception as exc:  # noqa: BLE001 - CLI boundary
+            print(
+                f"Error generando el reporte: {exc}", file=sys.stderr
+            )
+            return 1
 
 
 if __name__ == "__main__":

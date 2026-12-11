@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime, time, timedelta
+from datetime import date
 
+from app.core.timeutils import local_day_range_utc
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
 
@@ -93,15 +94,11 @@ def export_signals_csv(
 ) -> str:
     query = db.query(Signal)
     if start is not None:
-        query = query.filter(
-            Signal.created_at
-            >= datetime.combine(start, time.min)
-        )
+        lower, _ = local_day_range_utc(start, start)
+        query = query.filter(Signal.created_at >= lower)
     if end is not None:
-        query = query.filter(
-            Signal.created_at
-            < datetime.combine(end + timedelta(days=1), time.min)
-        )
+        _, upper = local_day_range_utc(end, end)
+        query = query.filter(Signal.created_at < upper)
     rows = query.order_by(
         Signal.created_at.asc(), Signal.id.asc()
     ).all()
