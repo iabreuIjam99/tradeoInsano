@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -109,6 +110,8 @@ interface WatchlistResponse {
 
 // Parámetros de ventana que la API exige enteros.
 const INTEGER_PARAMS = new Set(["fast", "slow", "lookback"]);
+
+type LoadStatus = "loading" | "ready" | "error";
 
 const INPUT_CLASS =
   "w-full rounded-lg border border-tradeo-border bg-tradeo-bg text-tradeo-text placeholder-tradeo-muted/70 text-sm px-3 py-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent transition-colors disabled:opacity-60 disabled:cursor-not-allowed";
@@ -222,6 +225,14 @@ function toneClass(value: number | null | undefined): string {
   return value >= 0 ? "text-green-400" : "text-red-400";
 }
 
+// El drawdown llega en magnitud positiva; solo se colorea si hay valor.
+function drawdownTone(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "text-tradeo-text";
+  }
+  return value > 0 ? "text-red-400" : "text-tradeo-text";
+}
+
 function labelFor(strategies: Strategy[], name: string): string {
   return strategies.find((strategy) => strategy.name === name)?.label ?? name;
 }
@@ -286,10 +297,7 @@ function MetricsRows({ metrics }: { metrics: Metrics }) {
     {
       label: "Max DD",
       value: fmtPct(metrics.max_drawdown, 2, false),
-      tone:
-        metrics.max_drawdown !== null && metrics.max_drawdown !== undefined
-          ? "text-red-400"
-          : "text-tradeo-text",
+      tone: drawdownTone(metrics.max_drawdown),
     },
   ];
   return (
@@ -354,9 +362,11 @@ function EquityChart({ equity }: { equity: EquityPoint[] }) {
   );
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full h-auto"
+    <div className="overflow-x-auto">
+      <div className="min-w-[560px]">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-auto"
       role="img"
       aria-label={`Curva de equity de ${points.length} sesiones, desde ${fmtMoney(
         points[0].equity,
@@ -415,7 +425,9 @@ function EquityChart({ equity }: { equity: EquityPoint[] }) {
           {shortDate(points[index].date)}
         </text>
       ))}
-    </svg>
+        </svg>
+      </div>
+    </div>
   );
 }
 
@@ -474,7 +486,7 @@ function FoldsTable({
               <td className="px-2 py-2 text-right text-tradeo-text tabular-nums">
                 {fmtNum(segment.metrics?.sharpe)}
               </td>
-              <td className="px-2 py-2 text-right text-red-400 tabular-nums">
+              <td className={`px-2 py-2 text-right tabular-nums ${drawdownTone(segment.metrics?.max_drawdown)}`}>
                 {fmtPct(segment.metrics?.max_drawdown, 2, false)}
               </td>
               <td className="px-2 py-2 text-right text-tradeo-muted tabular-nums">
@@ -556,19 +568,14 @@ function RunResults({
         <StatCard
           label="Max drawdown"
           value={fmtPct(metrics.max_drawdown, 2, false)}
-          tone={
-            metrics.max_drawdown !== null &&
-            metrics.max_drawdown !== undefined
-              ? "text-red-400"
-              : "text-tradeo-text"
-          }
+          tone={drawdownTone(metrics.max_drawdown)}
         />
         <StatCard
           label="Win rate"
           value={fmtPct(metrics.win_rate, 1, false)}
         />
         <StatCard
-          label="Deflated Sharpe"
+          label="Deflated Sharpe (prob.)"
           value={fmtPct(metrics.deflated_sharpe, 1, false)}
         />
         <StatCard label="Trades" value={fmtInt(detail.trades_count)} />
@@ -621,10 +628,10 @@ function RunResults({
                 </tr>
                 <tr className="border-t border-tradeo-border">
                   <td className="px-2 py-2 text-tradeo-muted">Max drawdown</td>
-                  <td className="px-2 py-2 text-right text-red-400 tabular-nums">
+                  <td className={`px-2 py-2 text-right tabular-nums ${drawdownTone(metrics.max_drawdown)}`}>
                     {fmtPct(metrics.max_drawdown, 2, false)}
                   </td>
-                  <td className="px-2 py-2 text-right text-red-400 tabular-nums">
+                  <td className={`px-2 py-2 text-right tabular-nums ${drawdownTone(benchmarkMetrics.max_drawdown)}`}>
                     {fmtPct(benchmarkMetrics.max_drawdown, 2, false)}
                   </td>
                 </tr>
@@ -684,7 +691,8 @@ function RunResults({
 export default function BacktestPage() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [watchSymbols, setWatchSymbols] = useState<string[]>([]);
-  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogStatus, setCatalogStatus] = useState<LoadStatus>("loading");
+  const [catalogError, setCatalogError] = useState("");
   const [strategy, setStrategy] = useState("");
   const [paramValues, setParamValues] = useState<
     Record<string, Record<string, string>>
@@ -697,12 +705,19 @@ export default function BacktestPage() {
   const [loadingRunId, setLoadingRunId] = useState<number | null>(null);
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [runsLoading, setRunsLoading] = useState(true);
+  const [runsStatus, setRunsStatus] = useState<LoadStatus>("loading");
+  const [runsError, setRunsError] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [watchError, setWatchError] = useState(false);
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const catalogRequestRef = useRef(0);
+  const runsRequestRef = useRef(0);
+  const detailRequestRef = useRef(0);
+
+  const loadingCatalog = catalogStatus === "loading";
 
   const currentStrategy = useMemo(
     () => strategies.find((item) => item.name === strategy) ?? null,
@@ -712,39 +727,51 @@ export default function BacktestPage() {
     ? paramValues[currentStrategy.name] ?? {}
     : {};
 
-  const loadRuns = useCallback(async () => {
-    const data = await api<{ runs: RunSummary[] }>(
-      "/api/backtest/runs?limit=20",
-    );
-    setRuns(data.runs);
+  const loadCatalog = useCallback(async () => {
+    const requestId = ++catalogRequestRef.current;
+    setCatalogStatus("loading");
+    setCatalogError("");
+    try {
+      const data = await api<{ strategies: Strategy[] }>(
+        "/api/backtest/strategies",
+      );
+      if (catalogRequestRef.current !== requestId) return;
+      setStrategies(data.strategies);
+      setStrategy((current) => current || data.strategies[0]?.name || "");
+      setParamValues(buildParamDefaults(data.strategies));
+      setCatalogStatus("ready");
+    } catch (err) {
+      if (catalogRequestRef.current !== requestId) return;
+      setCatalogError(errorMessage(err));
+      setCatalogStatus("error");
+    }
+  }, []);
+
+  const loadRuns = useCallback(async (silent = false) => {
+    const requestId = ++runsRequestRef.current;
+    if (!silent) setRunsStatus("loading");
+    setRunsError("");
+    try {
+      const data = await api<{ runs: RunSummary[] }>(
+        "/api/backtest/runs?limit=20",
+      );
+      if (runsRequestRef.current !== requestId) return;
+      setRuns(data.runs);
+      setRunsStatus("ready");
+    } catch (err) {
+      if (runsRequestRef.current !== requestId) return;
+      setRunsError(errorMessage(err));
+      setRunsStatus("error");
+      throw err;
+    }
   }, []);
 
   useEffect(() => {
-    let active = true;
     const load = async () => {
-      try {
-        const data = await api<{ strategies: Strategy[] }>(
-          "/api/backtest/strategies",
-        );
-        if (!active) return;
-        setStrategies(data.strategies);
-        setStrategy((current) => current || data.strategies[0]?.name || "");
-        setParamValues(buildParamDefaults(data.strategies));
-      } catch (err) {
-        if (active) {
-          setError(
-            `No se pudo cargar el catálogo de estrategias: ${errorMessage(err)}`,
-          );
-        }
-      } finally {
-        if (active) setLoadingCatalog(false);
-      }
+      await loadCatalog();
     };
     void load();
-    return () => {
-      active = false;
-    };
-  }, []);
+  }, [loadCatalog]);
 
   useEffect(() => {
     let active = true;
@@ -764,22 +791,14 @@ export default function BacktestPage() {
   }, []);
 
   useEffect(() => {
-    let active = true;
     const load = async () => {
       try {
         await loadRuns();
-      } catch (err) {
-        if (active) {
-          setError(`No se pudo cargar el historial: ${errorMessage(err)}`);
-        }
-      } finally {
-        if (active) setRunsLoading(false);
+      } catch {
+        // loadRuns ya dejó runsStatus en "error" para mostrar el reintento.
       }
     };
     void load();
-    return () => {
-      active = false;
-    };
   }, [loadRuns]);
 
   const updateParam = (name: string, value: string) => {
@@ -802,7 +821,12 @@ export default function BacktestPage() {
       setError("Introduce un símbolo (por ejemplo, AAPL).");
       return;
     }
-    const cash = Number(initialCash.replace(",", "."));
+    const cashRaw = initialCash.trim();
+    if (cashRaw === "") {
+      setError("El cash inicial es obligatorio.");
+      return;
+    }
+    const cash = Number(cashRaw.replace(",", "."));
     if (!Number.isFinite(cash) || cash <= 0) {
       setError("El cash inicial debe ser un número mayor que cero.");
       return;
@@ -810,7 +834,11 @@ export default function BacktestPage() {
 
     const params: Record<string, number> = {};
     for (const spec of currentStrategy.params) {
-      const raw = currentParams[spec.name] ?? String(spec.default);
+      const raw = (currentParams[spec.name] ?? String(spec.default)).trim();
+      if (raw === "") {
+        setError(`Parámetro ${spec.name}: no puede estar vacío.`);
+        return;
+      }
       const value = Number(raw.replace(",", "."));
       if (!Number.isFinite(value)) {
         setError(`Parámetro ${spec.name}: introduce un número válido.`);
@@ -832,6 +860,7 @@ export default function BacktestPage() {
     setRunning(true);
     setError("");
     setNotice("");
+    const requestId = ++detailRequestRef.current;
     try {
       const result = await api<RunDetail>("/api/backtest/run", {
         method: "POST",
@@ -842,12 +871,14 @@ export default function BacktestPage() {
           initial_cash: cash,
         }),
       });
+      if (detailRequestRef.current !== requestId) return;
       setDetail(result);
       setSymbol(cleanSymbol);
       setNotice(`Backtest #${result.id} ejecutado sobre ${result.symbol}.`);
       try {
-        await loadRuns();
+        await loadRuns(true);
       } catch (err) {
+        if (detailRequestRef.current !== requestId) return;
         setError(
           `El backtest terminó, pero no se pudo actualizar el historial: ${errorMessage(
             err,
@@ -855,23 +886,27 @@ export default function BacktestPage() {
         );
       }
     } catch (err) {
+      if (detailRequestRef.current !== requestId) return;
       setError(localizeBacktestError(errorMessage(err)));
     } finally {
-      setRunning(false);
+      if (detailRequestRef.current === requestId) setRunning(false);
     }
   };
 
   const openRun = async (id: number) => {
+    const requestId = ++detailRequestRef.current;
     setLoadingRunId(id);
     setError("");
     setNotice("");
     try {
       const result = await api<RunDetail>(`/api/backtest/runs/${id}`);
+      if (detailRequestRef.current !== requestId) return;
       setDetail(result);
     } catch (err) {
+      if (detailRequestRef.current !== requestId) return;
       setError(localizeBacktestError(errorMessage(err)));
     } finally {
-      setLoadingRunId(null);
+      if (detailRequestRef.current === requestId) setLoadingRunId(null);
     }
   };
 
@@ -889,7 +924,7 @@ export default function BacktestPage() {
       });
       if (detail?.id === run.id) setDetail(null);
       setNotice(`Ejecución #${run.id} eliminada.`);
-      await loadRuns();
+      await loadRuns(true);
     } catch (err) {
       setError(localizeBacktestError(errorMessage(err)));
     } finally {
@@ -908,8 +943,26 @@ export default function BacktestPage() {
       </div>
 
       <Card className="p-5">
-        <form onSubmit={submit} className="space-y-4" aria-busy={running}>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <form onSubmit={submit} noValidate className="space-y-4" aria-busy={running}>
+          {catalogStatus === "error" && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+              role="alert"
+            >
+              <p>
+                No se pudo cargar el catálogo de estrategias: {catalogError}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void loadCatalog()}
+              >
+                Reintentar
+              </Button>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <div>
               <Field
                 label="Símbolo"
@@ -971,17 +1024,6 @@ export default function BacktestPage() {
               disabled={running}
               helper="Capital de partida en USD."
             />
-
-            <div className="flex items-end">
-              <Button
-                type="submit"
-                className="w-full h-[38px]"
-                disabled={running || loadingCatalog || !currentStrategy}
-              >
-                <Play className="w-4 h-4 mr-1" aria-hidden="true" />
-                {running ? "Ejecutando..." : "Ejecutar backtest"}
-              </Button>
-            </div>
           </div>
 
           {currentStrategy && currentStrategy.params.length > 0 && (
@@ -1015,6 +1057,17 @@ export default function BacktestPage() {
               ))}
             </div>
           )}
+
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              className="w-full sm:w-auto sm:min-w-[200px] h-[38px]"
+              disabled={running || loadingCatalog || !currentStrategy}
+            >
+              <Play className="w-4 h-4 mr-1" aria-hidden="true" />
+              {running ? "Ejecutando..." : "Ejecutar backtest"}
+            </Button>
+          </div>
         </form>
       </Card>
 
@@ -1065,10 +1118,24 @@ export default function BacktestPage() {
             <h2 className="font-semibold text-tradeo-text">Historial</h2>
           </div>
 
-          {runsLoading ? (
+          {runsStatus === "loading" ? (
             <p className="text-sm text-tradeo-muted" role="status">
               Cargando historial...
             </p>
+          ) : runsStatus === "error" ? (
+            <div
+              className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+              role="alert"
+            >
+              <p>No se pudo cargar el historial: {runsError}</p>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void loadRuns()}
+              >
+                Reintentar
+              </Button>
+            </div>
           ) : runs.length === 0 ? (
             <p className="text-sm text-tradeo-muted">
               Todavía no hay ejecuciones guardadas.
@@ -1091,7 +1158,7 @@ export default function BacktestPage() {
                     <button
                       type="button"
                       onClick={() => void openRun(run.id)}
-                      disabled={busy}
+                      disabled={busy || running}
                       aria-pressed={active}
                       className="flex-1 min-w-0 rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent disabled:opacity-60"
                     >
@@ -1120,7 +1187,7 @@ export default function BacktestPage() {
                     <button
                       type="button"
                       onClick={() => void removeRun(run)}
-                      disabled={busy}
+                      disabled={busy || running}
                       aria-label={`Eliminar ejecución ${run.id} de ${run.symbol}`}
                       className="shrink-0 rounded-lg px-2 text-tradeo-muted hover:text-red-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent disabled:opacity-50"
                     >
