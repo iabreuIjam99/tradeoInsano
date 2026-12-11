@@ -7,7 +7,11 @@ records. Sizing follows fixed-fractional risk with position and cash caps.
 from __future__ import annotations
 
 import math
+import threading
 from datetime import date
+from functools import wraps
+
+from sqlalchemy.exc import IntegrityError
 
 from app.models.bar import Bar
 from app.models.paper import PaperAccount, PaperPosition
@@ -20,6 +24,30 @@ _DEFAULTS = {
     "max_positions": 5,
     "max_daily_loss_pct": 0.05,
 }
+
+# Single-user local app: serialise mutations inside this process. The partial
+# unique index on (symbol) WHERE status='open' is the database-level guard for
+# any multi-process access.
+_LOCK = threading.Lock()
+
+
+def _serialized(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if math.isfinite(numeric) else None
 
 
 def _setting_float(store: SecretsStore, key: str, default: float) -> float:
@@ -95,7 +123,14 @@ def get_account(db) -> PaperAccount:
             cash=settings["initial_cash"],
         )
         db.add(account)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            account = db.get(PaperAccount, 1)
+            if account is None:
+                raise
+            return account
         db.refresh(account)
     return account
 
@@ -130,6 +165,7 @@ def suggest_size(
     return qty, risk_dollars
 
 
+@_serialized
 def open_position(
     db,
     *,
@@ -143,6 +179,18 @@ def open_position(
 ) -> PaperPosition | None:
     """Open a long paper position unless the symbol is already open or unfunded."""
     normalized = symbol.strip().upper()
+    entry_value = _finite_number(entry)
+    stop_value = _finite_number(stop)
+    target_value = _finite_number(target)
+    if (
+        entry_value is None
+        or stop_value is None
+        or target_value is None
+    ):
+        return None
+    if target_value <= entry_value:
+        return None
+
     existing = (
         db.query(PaperPosition)
         .filter(
@@ -167,8 +215,8 @@ def open_position(
     quantity, _ = suggest_size(
         equity,
         account.cash,
-        float(entry),
-        float(stop),
+        entry_value,
+        stop_value,
         risk_pct=settings["risk_per_trade_pct"],
         max_position_pct=settings["max_position_pct"],
         max_positions=settings["max_positions"],
@@ -177,23 +225,27 @@ def open_position(
     if quantity <= 0:
         return None
 
-    cost = quantity * float(entry)
+    cost = quantity * entry_value
     if cost > account.cash + 1e-9:
         return None
     account.cash -= cost
     position = PaperPosition(
         symbol=normalized,
         quantity=quantity,
-        entry_price=float(entry),
+        entry_price=entry_value,
         entry_date=entry_date or date.today(),
-        stop=float(stop),
-        target=float(target),
+        stop=stop_value,
+        target=target_value,
         thesis_id=thesis_id,
         signal_id=signal_id,
         status="open",
     )
     db.add(position)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
     db.refresh(position)
     return position
 
@@ -210,7 +262,9 @@ def latest_prices(db, symbols: list[str]) -> dict[str, float]:
             .first()
         )
         if row is not None:
-            prices[normalized] = float(row.close)
+            close = float(row.close)
+            if math.isfinite(close):
+                prices[normalized] = close
     return prices
 
 
@@ -224,16 +278,23 @@ def analyze_position(price: float, entry: float, stop: float, target: float) -> 
 
 
 def _normalized_prices(prices: dict[str, float]) -> dict[str, float]:
-    return {
-        str(symbol).strip().upper(): float(price)
-        for symbol, price in prices.items()
-    }
+    normalized: dict[str, float] = {}
+    for symbol, price in prices.items():
+        value = _finite_number(price)
+        if value is not None:
+            normalized[str(symbol).strip().upper()] = value
+    return normalized
 
 
+@_serialized
 def mark_and_close(
     db, prices: dict[str, float], *, dates: dict[str, date] | None = None
 ) -> list[PaperPosition]:
-    """Close open positions whose marked price hit their stop or target."""
+    """Close open positions whose marked price hit their stop or target.
+
+    Returned rows are refreshed after the commit, so callers can read their
+    status/exit fields without relying on session expiry behavior.
+    """
     marked = _normalized_prices(prices)
     date_map = {
         str(symbol).strip().upper(): value
@@ -270,6 +331,8 @@ def mark_and_close(
 
     if closed:
         db.commit()
+        for position in closed:
+            db.refresh(position)
     return closed
 
 
@@ -334,12 +397,16 @@ def portfolio_snapshot(db, prices: dict[str, float]) -> dict:
     }
 
 
+@_serialized
 def reset_portfolio(db, initial_cash: float) -> PaperAccount:
     """Delete every paper position and reset the singleton account cash."""
+    value = _finite_number(initial_cash)
+    if value is None or value <= 0:
+        raise ValueError("initial_cash must be finite and > 0")
     account = get_account(db)
     db.query(PaperPosition).delete()
-    account.initial_cash = float(initial_cash)
-    account.cash = float(initial_cash)
+    account.initial_cash = value
+    account.cash = value
     db.commit()
     db.refresh(account)
     return account

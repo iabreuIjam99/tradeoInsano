@@ -2,7 +2,16 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, Date, DateTime, Float, Integer, String
+from sqlalchemy import (
+    Column,
+    Date,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    text,
+)
 
 from app.core.db import Base
 
@@ -23,6 +32,14 @@ class PaperAccount(Base):
 
 class PaperPosition(Base):
     __tablename__ = "paper_positions"
+    __table_args__ = (
+        Index(
+            "uq_paper_positions_open_symbol",
+            "symbol",
+            unique=True,
+            sqlite_where=text("status='open'"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     symbol = Column(String(20), index=True, nullable=False)

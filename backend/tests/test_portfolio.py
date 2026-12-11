@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.models.bar import Bar
 from app.models.paper import PaperPosition
@@ -279,6 +280,168 @@ def test_snapshot_uses_entry_without_price(db_session):
     assert snapshot["positions"][0]["price"] == pytest.approx(100.0)
     assert snapshot["equity"] == pytest.approx(10_000.0)
     assert snapshot["unrealized"] == pytest.approx(0.0)
+
+
+def test_suggest_size_floors_fractional_quantity():
+    qty, _ = suggest_size(
+        10_000.0,
+        10_000.0,
+        750.0,
+        650.0,
+        risk_pct=0.05,
+        max_position_pct=0.25,
+        max_positions=5,
+        open_positions=0,
+    )
+
+    assert qty == pytest.approx(3.3333)
+
+
+def test_mark_and_close_holds_and_ignores_missing_price(db_session):
+    position = open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+
+    assert mark_and_close(db_session, {"AAPL": 110.0}) == []
+    assert mark_and_close(db_session, {"OTHER": 80.0}) == []
+    assert position is not None
+    assert position.status == "open"
+
+
+def test_mark_and_close_ignores_non_finite_prices(db_session):
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+
+    assert mark_and_close(db_session, {"AAPL": float("nan")}) == []
+    snapshot = portfolio_snapshot(db_session, {"AAPL": float("inf")})
+
+    assert snapshot["positions"][0]["price"] == pytest.approx(100.0)
+
+
+def test_open_position_max_positions_and_cash_exhaustion(db_session):
+    for index, symbol in enumerate(["A", "B", "C", "D", "E"]):
+        assert open_position(
+            db_session,
+            symbol=symbol,
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            thesis_id=index,
+        ) is not None
+
+    assert open_position(
+        db_session,
+        symbol="F",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=6,
+    ) is None
+
+    reset_portfolio(db_session, 1_000.0)
+    account = get_account(db_session)
+    account.cash = 0.001
+    db_session.commit()
+
+    assert open_position(
+        db_session,
+        symbol="G",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=7,
+    ) is None
+
+
+def test_open_position_rejects_invalid_target(db_session):
+    assert open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=100.0,
+        thesis_id=1,
+    ) is None
+    assert open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=float("nan"),
+        thesis_id=1,
+    ) is None
+    assert db_session.query(PaperPosition).count() == 0
+
+
+def test_get_account_uses_configured_initial_cash(db_session):
+    SecretsStore(db_session).set("portfolio.initial_cash", "12345")
+
+    account = get_account(db_session)
+
+    assert account.initial_cash == pytest.approx(12_345.0)
+    assert account.cash == pytest.approx(12_345.0)
+
+
+def test_reset_rejects_invalid_initial_cash(db_session):
+    with pytest.raises(ValueError):
+        reset_portfolio(db_session, 0.0)
+    with pytest.raises(ValueError):
+        reset_portfolio(db_session, float("nan"))
+
+
+def test_reset_deletes_closed_positions_and_keeps_other_tables(db_session):
+    open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+    )
+    mark_and_close(
+        db_session, {"AAPL": 120.0}, dates={"AAPL": date(2025, 1, 3)}
+    )
+    add_bar(db_session, "AAPL", 120.0, date(2025, 1, 3))
+
+    reset_portfolio(db_session, 5_000.0)
+
+    assert db_session.query(PaperPosition).count() == 0
+    assert db_session.query(Bar).count() == 1
+
+
+def test_open_position_partial_unique_index(db_session):
+    def make(status: str) -> PaperPosition:
+        return PaperPosition(
+            symbol="AAPL",
+            quantity=1.0,
+            entry_price=100.0,
+            entry_date=date(2025, 1, 2),
+            stop=90.0,
+            target=120.0,
+            thesis_id=1,
+            status=status,
+        )
+
+    db_session.add(make("open"))
+    db_session.commit()
+    db_session.add(make("closed"))
+    db_session.commit()
+
+    db_session.add(make("open"))
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
 
 
 def test_reset_portfolio(db_session):
