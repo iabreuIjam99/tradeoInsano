@@ -86,6 +86,11 @@ interface WatchlistResponse {
 
 type LoadStatus = "loading" | "ready" | "error";
 
+interface UiError {
+  message: string;
+  detail?: string;
+}
+
 /* ------------------------------------------------------------------ */
 /* Presentación                                                        */
 /* ------------------------------------------------------------------ */
@@ -191,27 +196,41 @@ function errorMessage(reason: unknown): string {
   return "Error desconocido";
 }
 
-function localizeAnalysisError(message: string): string {
-  if (
-    message === "LLM not configured" ||
-    message === "El proveedor LLM no está configurado."
-  ) {
-    return "El proveedor LLM no está configurado. Configúralo en Ajustes.";
-  }
-  const noData = message.match(/^No market data for (\S+)$/);
+function toUiError(reason: unknown): UiError {
+  const raw = errorMessage(reason);
+  const known: Record<string, string> = {
+    "LLM not configured":
+      "El proveedor LLM no está configurado. Configúralo en Ajustes.",
+    "El proveedor LLM no está configurado.":
+      "El proveedor LLM no está configurado. Configúralo en Ajustes.",
+    "Analysis failed":
+      "El análisis falló. Revisa la configuración del LLM e inténtalo de nuevo.",
+    "Symbol is required": "El símbolo es obligatorio.",
+    "Thesis not found": "La tesis ya no existe.",
+  };
+  if (known[raw]) return { message: known[raw] };
+
+  const noData = raw.match(/^No market data for (\S+)$/);
   if (noData) {
-    return `No hay datos de mercado para ${noData[1]}. Sincronízalo en Mercado antes de analizar.`;
+    return {
+      message: `No hay datos de mercado para ${noData[1]}. Sincronízalo en Mercado antes de analizar.`,
+    };
   }
-  if (message === "Analysis failed") {
-    return "El análisis falló. Revisa la configuración del LLM e inténtalo de nuevo.";
+
+  // Mensajes que api.ts ya entrega en español y no necesitan detalle.
+  if (
+    raw === "No se pudo conectar con la API" ||
+    raw === "No autorizado" ||
+    raw === "Sesión no válida o expirada." ||
+    raw.startsWith("Demasiados intentos")
+  ) {
+    return { message: raw };
   }
-  if (message === "Symbol is required") {
-    return "El símbolo es obligatorio.";
-  }
-  if (message === "Thesis not found") {
-    return "La tesis ya no existe.";
-  }
-  return message;
+
+  return {
+    message: "Ocurrió un error inesperado. Inténtalo de nuevo.",
+    detail: raw || "Error sin detalle",
+  };
 }
 
 function fmtPct(value: number | null | undefined, digits = 1): string {
@@ -262,6 +281,48 @@ function fmtDate(value: string | null | undefined): string {
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeTheses(value: unknown): ThesisSummary[] {
+  if (!Array.isArray(value)) return [];
+  const rows: ThesisSummary[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const { id, symbol, action, confidence, gate_status, created_at } = item;
+    if (typeof id !== "number" || typeof symbol !== "string") continue;
+    rows.push({
+      id,
+      symbol,
+      action: typeof action === "string" ? action : "",
+      confidence: typeof confidence === "number" ? confidence : null,
+      gate_status: typeof gate_status === "string" ? gate_status : "",
+      created_at: typeof created_at === "string" ? created_at : null,
+      entry: typeof item.entry === "number" ? item.entry : null,
+      stop: typeof item.stop === "number" ? item.stop : null,
+      target: typeof item.target === "number" ? item.target : null,
+    });
+  }
+  return rows;
+}
+
+function normalizeEvidence(value: unknown): EvidenceItem[] {
+  if (!Array.isArray(value)) return [];
+  const items: EvidenceItem[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const { kind, ref, detail } = item;
+    if (typeof kind !== "string" || typeof ref !== "string") continue;
+    items.push({
+      kind,
+      ref,
+      detail: typeof detail === "string" ? detail : "",
+    });
+  }
+  return items;
 }
 
 const GATE_REASON_MAP: Record<string, string> = {
@@ -400,7 +461,7 @@ function AgentCard({
 function ThesisResults({ detail }: { detail: ThesisDetail }) {
   const action = metaFor(ACTION_META, detail.action);
   const gate = metaFor(GATE_META, detail.gate_status);
-  const evidence = Array.isArray(detail.evidence) ? detail.evidence : [];
+  const evidence = normalizeEvidence(detail.evidence);
   const risks = stringList(detail.risks);
   const gateReasons = stringList(detail.gate_reasons);
   const agents = detail.agent_outputs ?? {};
@@ -430,7 +491,7 @@ function ThesisResults({ detail }: { detail: ThesisDetail }) {
               tone={gate.badge}
               title={detail.gate_status}
             />
-            <span className="font-mono text-[10px] text-tradeo-muted">
+            <span className="rounded border border-tradeo-border bg-tradeo-bg px-1.5 py-0.5 font-mono text-xs text-tradeo-muted">
               {detail.gate_status}
             </span>
           </div>
@@ -599,40 +660,55 @@ export default function AnalysisPage() {
 
   const [theses, setTheses] = useState<ThesisSummary[]>([]);
   const [thesesStatus, setThesesStatus] = useState<LoadStatus>("loading");
-  const [thesesError, setThesesError] = useState("");
+  const [thesesError, setThesesError] = useState<UiError | null>(null);
+  const [thesesWarning, setThesesWarning] = useState<UiError | null>(null);
 
-  const [error, setError] = useState("");
+  const [error, setError] = useState<UiError | null>(null);
   const [notice, setNotice] = useState("");
 
   const thesesRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
+  const hasThesesRef = useRef(false);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const loadTheses = useCallback(async (silent = false) => {
     const requestId = ++thesesRequestRef.current;
     if (!silent) setThesesStatus("loading");
-    setThesesError("");
+    setThesesWarning(null);
     try {
-      const data = await api<{ theses: ThesisSummary[] }>(
+      const data = await api<{ theses?: unknown }>(
         "/api/analysis/theses?limit=20",
       );
       if (thesesRequestRef.current !== requestId) return;
-      setTheses(data.theses);
+      const rows = normalizeTheses(data?.theses);
+      hasThesesRef.current = rows.length > 0;
+      setTheses(rows);
+      setThesesError(null);
       setThesesStatus("ready");
     } catch (err) {
       if (thesesRequestRef.current !== requestId) return;
-      setThesesError(errorMessage(err));
-      setThesesStatus("error");
-      throw err;
+      const ui = toUiError(err);
+      if (silent) {
+        // Refresco silencioso: la lista visible se conserva.
+        setThesesWarning(ui);
+        setThesesStatus((current) =>
+          current === "loading" ? "ready" : current,
+        );
+        return;
+      }
+      if (hasThesesRef.current) {
+        setThesesWarning(ui);
+        setThesesStatus("ready");
+      } else {
+        setThesesError(ui);
+        setThesesStatus("error");
+      }
     }
   }, []);
 
   useEffect(() => {
     const load = async () => {
-      try {
-        await loadTheses();
-      } catch {
-        // loadTheses ya dejó thesesStatus en "error" para el reintento.
-      }
+      await loadTheses();
     };
     void load();
   }, [loadTheses]);
@@ -656,17 +732,24 @@ export default function AnalysisPage() {
     };
   }, []);
 
+  const detailId = detail?.id ?? null;
+
+  useEffect(() => {
+    if (detailId !== null) resultRef.current?.focus();
+  }, [detailId]);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanSymbol = symbol.trim().toUpperCase();
     if (!cleanSymbol) {
-      setError("Introduce un símbolo (por ejemplo, AAPL).");
+      setError({ message: "Introduce un símbolo (por ejemplo, AAPL)." });
       return;
     }
 
     const requestId = ++detailRequestRef.current;
     setRunning(true);
-    setError("");
+    setLoadingThesisId(null);
+    setError(null);
     setNotice("");
     try {
       const result = await api<ThesisDetail>("/api/analysis/run", {
@@ -674,22 +757,21 @@ export default function AnalysisPage() {
         body: JSON.stringify({ symbol: cleanSymbol }),
       });
       if (detailRequestRef.current !== requestId) return;
+      if (!result) {
+        setError({
+          message: "El servidor devolvió una respuesta vacía. Inténtalo de nuevo.",
+        });
+        return;
+      }
+      // El aviso de análisis termina con el POST; el refresco es independiente.
+      setRunning(false);
       setDetail(result);
       setSymbol(result.symbol);
       setNotice(`Tesis #${result.id} generada para ${result.symbol}.`);
-      try {
-        await loadTheses(true);
-      } catch (err) {
-        if (detailRequestRef.current !== requestId) return;
-        setError(
-          `La tesis se generó, pero no se pudo actualizar el historial: ${errorMessage(
-            err,
-          )}`,
-        );
-      }
+      void loadTheses(true);
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
-      setError(localizeAnalysisError(errorMessage(err)));
+      setError(toUiError(err));
     } finally {
       if (detailRequestRef.current === requestId) setRunning(false);
     }
@@ -698,17 +780,24 @@ export default function AnalysisPage() {
   const openThesis = async (id: number) => {
     const requestId = ++detailRequestRef.current;
     setLoadingThesisId(id);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await api<ThesisDetail>(`/api/analysis/theses/${id}`);
       if (detailRequestRef.current !== requestId) return;
+      if (!result) {
+        setError({
+          message: "El servidor devolvió una respuesta vacía. Inténtalo de nuevo.",
+        });
+        return;
+      }
       setDetail(result);
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
-      setError(localizeAnalysisError(errorMessage(err)));
+      setError(toUiError(err));
     } finally {
-      if (detailRequestRef.current === requestId) setLoadingThesisId(null);
+      // Solo se limpia el spinner si sigue siendo la misma carga.
+      setLoadingThesisId((current) => (current === id ? null : current));
     }
   };
 
@@ -753,7 +842,7 @@ export default function AnalysisPage() {
             <Button
               type="submit"
               className="h-[38px] w-full sm:w-auto sm:min-w-[170px]"
-              disabled={running || !canAnalyze}
+              disabled={running || loadingThesisId !== null || !canAnalyze}
             >
               <Play className="w-4 h-4 mr-1" aria-hidden="true" />
               {running ? "Analizando..." : "Analizar"}
@@ -779,7 +868,17 @@ export default function AnalysisPage() {
           className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
           role="alert"
         >
-          {error}
+          <p>{error.message}</p>
+          {error.detail && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-red-300/80">
+                Detalle técnico
+              </summary>
+              <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                {error.detail}
+              </p>
+            </details>
+          )}
         </div>
       )}
       {notice && (
@@ -792,7 +891,13 @@ export default function AnalysisPage() {
       )}
 
       <div className="grid gap-6 xl:grid-cols-3">
-        <div className="space-y-6 xl:col-span-2">
+        <div
+          ref={resultRef}
+          tabIndex={-1}
+          role="region"
+          aria-label="Resultado del análisis"
+          className="space-y-6 xl:col-span-2 outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+        >
           {detail ? (
             <ThesisResults detail={detail} />
           ) : (
@@ -838,6 +943,35 @@ export default function AnalysisPage() {
             </Button>
           </div>
 
+          {thesesWarning && thesesStatus !== "error" && (
+            <div
+              className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300"
+              role="alert"
+            >
+              <p>
+                No se pudo actualizar el historial: {thesesWarning.message}
+              </p>
+              {thesesWarning.detail && (
+                <details>
+                  <summary className="cursor-pointer text-amber-200/80">
+                    Detalle técnico
+                  </summary>
+                  <p className="mt-1 break-all font-mono text-amber-200/80">
+                    {thesesWarning.detail}
+                  </p>
+                </details>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                className="px-2.5 py-1.5"
+                onClick={() => void loadTheses(true)}
+              >
+                Reintentar
+              </Button>
+            </div>
+          )}
+
           {thesesStatus === "loading" ? (
             <p className="text-sm text-tradeo-muted" role="status">
               Cargando historial...
@@ -847,7 +981,20 @@ export default function AnalysisPage() {
               className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
               role="alert"
             >
-              <p>No se pudo cargar el historial: {thesesError}</p>
+              <p>
+                No se pudo cargar el historial:{" "}
+                {thesesError?.message ?? "Error desconocido."}
+              </p>
+              {thesesError?.detail && (
+                <details>
+                  <summary className="cursor-pointer text-xs text-red-300/80">
+                    Detalle técnico
+                  </summary>
+                  <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                    {thesesError.detail}
+                  </p>
+                </details>
+              )}
               <Button
                 type="button"
                 variant="ghost"
