@@ -1,7 +1,18 @@
 {
-  "source": "https://github.com/ml4t/skills",
-  "license": "Apache-2.0",
-  "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de",
+  "sources": [
+    {
+      "name": "ml4t",
+      "source": "vendor/ml4t-skills",
+      "license": "Apache-2.0",
+      "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "monty",
+      "source": "vendor/monty-skills/skills",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    }
+  ],
   "skills": [
     {
       "name": "ml4t-agent-governance",
@@ -13,6 +24,8 @@
       ],
       "category": "advanced-ai",
       "path": "ml4t/ml4t-agent-governance/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -24,6 +37,8 @@
       ],
       "category": "advanced-ai",
       "path": "ml4t/ml4t-agent-state-memory/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -33,6 +48,8 @@
       "dependencies": [],
       "category": "advanced-ai",
       "path": "ml4t/ml4t-agent-tool-contracts/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -44,6 +61,8 @@
       ],
       "category": "advanced-ai",
       "path": "ml4t/ml4t-multi-agent-forecasting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -57,6 +76,8 @@
       ],
       "category": "advanced-ai",
       "path": "ml4t/ml4t-research-operator/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -68,6 +89,8 @@
       ],
       "category": "backtest",
       "path": "ml4t/ml4t-cost-model/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -80,6 +103,8 @@
       ],
       "category": "backtest",
       "path": "ml4t/ml4t-rl-execution/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -91,6 +116,8 @@
       ],
       "category": "backtest",
       "path": "ml4t/ml4t-run-backtest/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -102,6 +129,8 @@
       ],
       "category": "backtest",
       "path": "ml4t/ml4t-sensitivity-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -113,6 +142,8 @@
       ],
       "category": "backtest",
       "path": "ml4t/ml4t-tearsheet/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -124,6 +155,8 @@
       ],
       "category": "concepts",
       "path": "ml4t/ml4t-backtest-overfitting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -136,6 +169,8 @@
       ],
       "category": "concepts",
       "path": "ml4t/ml4t-causal-identification/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -147,6 +182,8 @@
       ],
       "category": "concepts",
       "path": "ml4t/ml4t-data-leakage/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -156,6 +193,8 @@
       "dependencies": [],
       "category": "concepts",
       "path": "ml4t/ml4t-information-coefficient/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -165,6 +204,8 @@
       "dependencies": [],
       "category": "concepts",
       "path": "ml4t/ml4t-lookahead-bias/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -176,6 +217,8 @@
       ],
       "category": "concepts",
       "path": "ml4t/ml4t-non-stationarity/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -187,6 +230,8 @@
       ],
       "category": "concepts",
       "path": "ml4t/ml4t-point-in-time/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -196,6 +241,8 @@
       "dependencies": [],
       "category": "concepts",
       "path": "ml4t/ml4t-regime-awareness/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -205,6 +252,8 @@
       "dependencies": [],
       "category": "concepts",
       "path": "ml4t/ml4t-survivorship-bias/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -214,6 +263,8 @@
       "dependencies": [],
       "category": "concepts",
       "path": "ml4t/ml4t-transaction-costs/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -225,6 +276,8 @@
       ],
       "category": "data",
       "path": "ml4t/ml4t-build-bars/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -234,6 +287,8 @@
       "dependencies": [],
       "category": "data",
       "path": "ml4t/ml4t-calendar-ops/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -245,6 +300,8 @@
       ],
       "category": "data",
       "path": "ml4t/ml4t-continuous-futures/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -256,6 +313,8 @@
       ],
       "category": "data",
       "path": "ml4t/ml4t-data-export/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -265,6 +324,8 @@
       "dependencies": [],
       "category": "data",
       "path": "ml4t/ml4t-define-universe/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -274,6 +335,8 @@
       "dependencies": [],
       "category": "data",
       "path": "ml4t/ml4t-fetch-data/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -285,6 +348,8 @@
       ],
       "category": "data",
       "path": "ml4t/ml4t-validate-data/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -296,6 +361,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-compute-features/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -305,6 +372,8 @@
       "dependencies": [],
       "category": "features",
       "path": "ml4t/ml4t-feature-families/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -316,6 +385,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-feature-selection/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -325,6 +396,8 @@
       "dependencies": [],
       "category": "features",
       "path": "ml4t/ml4t-feature-store/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -336,6 +409,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-feature-validation/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -347,6 +422,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-horizon-design/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -359,6 +436,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-latent-factors/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -370,6 +449,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-meta-labels/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -381,6 +462,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-regime-features/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -392,6 +475,8 @@
       ],
       "category": "features",
       "path": "ml4t/ml4t-triple-barrier/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -404,6 +489,8 @@
       ],
       "category": "infrastructure",
       "path": "ml4t/ml4t-canonical-schema/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -419,6 +506,8 @@
       ],
       "category": "infrastructure",
       "path": "ml4t/ml4t-case-study-pipeline/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -428,6 +517,8 @@
       "dependencies": [],
       "category": "infrastructure",
       "path": "ml4t/ml4t-polars-patterns/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -437,6 +528,8 @@
       "dependencies": [],
       "category": "infrastructure",
       "path": "ml4t/ml4t-registry-system/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -446,6 +539,8 @@
       "dependencies": [],
       "category": "portfolio",
       "path": "ml4t/ml4t-exposure-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -457,6 +552,8 @@
       ],
       "category": "portfolio",
       "path": "ml4t/ml4t-kill-switch/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -468,6 +565,8 @@
       ],
       "category": "portfolio",
       "path": "ml4t/ml4t-position-sizing/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -477,6 +576,8 @@
       "dependencies": [],
       "category": "portfolio",
       "path": "ml4t/ml4t-risk-metrics/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -488,6 +589,8 @@
       ],
       "category": "portfolio",
       "path": "ml4t/ml4t-stress-test/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -500,6 +603,8 @@
       ],
       "category": "production",
       "path": "ml4t/ml4t-live-trading/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -513,6 +618,8 @@
       ],
       "category": "production",
       "path": "ml4t/ml4t-monitoring-alerting/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -524,6 +631,8 @@
       ],
       "category": "validation",
       "path": "ml4t/ml4t-cpcv/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -535,6 +644,8 @@
       ],
       "category": "validation",
       "path": "ml4t/ml4t-deflated-sharpe/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -544,6 +655,8 @@
       "dependencies": [],
       "category": "validation",
       "path": "ml4t/ml4t-drift-detection/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -553,6 +666,8 @@
       "dependencies": [],
       "category": "validation",
       "path": "ml4t/ml4t-evaluate-factor/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -564,6 +679,8 @@
       ],
       "category": "validation",
       "path": "ml4t/ml4t-purging-embargo/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -573,6 +690,8 @@
       "dependencies": [],
       "category": "validation",
       "path": "ml4t/ml4t-shap-analysis/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -582,6 +701,8 @@
       "dependencies": [],
       "category": "validation",
       "path": "ml4t/ml4t-stationarity-tests/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -593,6 +714,8 @@
       ],
       "category": "validation",
       "path": "ml4t/ml4t-walk-forward-cv/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -609,6 +732,8 @@
       ],
       "category": "workflows",
       "path": "ml4t/ml4t-case-study-development/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -624,6 +749,8 @@
       ],
       "category": "workflows",
       "path": "ml4t/ml4t-factor-research/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -639,6 +766,8 @@
       ],
       "category": "workflows",
       "path": "ml4t/ml4t-model-validation/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -654,6 +783,8 @@
       ],
       "category": "workflows",
       "path": "ml4t/ml4t-production-readiness/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
     },
     {
@@ -671,7 +802,64 @@
       ],
       "category": "workflows",
       "path": "ml4t/ml4t-strategy-workflow/SKILL.md",
+      "source": "ml4t",
+      "license": "Apache-2.0",
       "source_commit": "d15f42f23df7a372f241aafe3ad54fda61ada0de"
+    },
+    {
+      "name": "backtest-expert",
+      "description": "Expert guidance for systematic backtesting of trading strategies. Use when developing, testing, stress-testing, or validating quantitative trading strategies. Covers \"beating ideas to death\" methodology, parameter robustness testing, slippage modeling, bias prevention, and interpreting backtest results. Applicable when user asks about backtesting, strategy validation, robustness testing, avoiding overfitting, or systematic trading development.",
+      "when_to_use": "Expert guidance for systematic backtesting of trading strategies. Use when developing, testing, stress-testing, or validating quantitative trading strategies. Covers \"beating ideas to death\" methodology, parameter robustness testing, slippage modeling, bias prevention, and interpreting backtest results. Applicable when user asks about backtesting, strategy validation, robustness testing, avoiding overfitting, or systematic trading development.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/backtest-expert/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "data-quality-checker",
+      "description": "Validate data quality in market analysis documents and blog articles before publication. Use when checking for price scale inconsistencies (ETF vs futures), instrument notation errors, date/day-of-week mismatches, allocation total errors, and unit mismatches. Supports English and Japanese content. Advisory mode -- flags issues as warnings for human review, not as blockers.",
+      "when_to_use": "Validate data quality in market analysis documents and blog articles before publication. Use when checking for price scale inconsistencies (ETF vs futures), instrument notation errors, date/day-of-week mismatches, allocation total errors, and unit mismatches. Supports English and Japanese content. Advisory mode -- flags issues as warnings for human review, not as blockers.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/data-quality-checker/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "drawdown-circuit-breaker",
+      "description": "Evaluate account-level drawdown circuit breaker rules from trader-memory-core state and decide whether new trade risk is allowed today. Uses realized P&L, losing-streak cooldowns, and weekly/monthly drawdown limits without any external API.",
+      "when_to_use": "Evaluate account-level drawdown circuit breaker rules from trader-memory-core state and decide whether new trade risk is allowed today. Uses realized P&L, losing-streak cooldowns, and weekly/monthly drawdown limits without any external API.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/drawdown-circuit-breaker/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "position-sizer",
+      "description": "Calculate risk-based position sizes for long stock trades. Use when user asks about position sizing, how many shares to buy, risk per trade, Kelly criterion, ATR-based sizing, fractional-share sizing, or portfolio risk allocation. Supports stop-loss distance calculation, volatility scaling, and sector concentration checks.",
+      "when_to_use": "Calculate risk-based position sizes for long stock trades. Use when user asks about position sizing, how many shares to buy, risk per trade, Kelly criterion, ATR-based sizing, fractional-share sizing, or portfolio risk allocation. Supports stop-loss distance calculation, volatility scaling, and sector concentration checks.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/position-sizer/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
+    },
+    {
+      "name": "pre-trade-discipline-gate",
+      "description": "Evaluate a local pre-trade checklist before manual order entry, blocking planless, oversized, revenge-risk, market-regime-blocked, or circuit-breaker-blocked entries while journaling the decision for trader-memory-core review.",
+      "when_to_use": "Evaluate a local pre-trade checklist before manual order entry, blocking planless, oversized, revenge-risk, market-regime-blocked, or circuit-breaker-blocked entries while journaling the decision for trader-memory-core review.",
+      "dependencies": [],
+      "category": "trading-process",
+      "path": "monty/pre-trade-discipline-gate/SKILL.md",
+      "source": "monty",
+      "license": "MIT",
+      "source_commit": "232755f8bfd81c342522623d1bd2bb48a295811c"
     }
   ]
 }

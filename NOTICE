@@ -13,3 +13,19 @@ indexan en `skills/index.json`. Se usan como guía de método (leakage, backtest
 validación, riesgo); no son código ejecutable ni sustituyen las pruebas.
 
 El texto completo de la licencia está en `vendor/ml4t-skills/LICENSE`.
+
+------------------------------------------------------------------------
+
+También incluye un subconjunto curado de skills de:
+
+  tradermonty/claude-trading-skills — https://github.com/tradermonty/claude-trading-skills
+  Licencia: MIT
+  Commit: 232755f8bfd81c342522623d1bd2bb48a295811c
+  Copyright (c) 2026 TraderMonty
+
+Skills vendorizadas: position-sizer, pre-trade-discipline-gate,
+drawdown-circuit-breaker, backtest-expert y data-quality-checker. Se copiaron
+`SKILL.md`, `references/` y `scripts/` (sin tests, assets ni requirements) y se
+usan como guía de proceso, no como código ejecutable.
+
+El texto completo de la licencia está en `vendor/monty-skills/LICENSE`.

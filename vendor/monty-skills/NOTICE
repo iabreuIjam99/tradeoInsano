@@ -1,0 +1,19 @@
+Subconjunto curado de skills de trading
+=======================================
+
+Fuente: tradermonty/claude-trading-skills
+  https://github.com/tradermonty/claude-trading-skills
+Licencia: MIT
+Commit: 232755f8bfd81c342522623d1bd2bb48a295811c
+Copyright (c) 2026 TraderMonty
+
+Skills vendorizadas (sin modificar):
+  - position-sizer
+  - pre-trade-discipline-gate
+  - drawdown-circuit-breaker
+  - backtest-expert
+  - data-quality-checker
+
+Se copiaron `SKILL.md`, `references/` y `scripts/`; se excluyeron tests, assets
+y `requirements.txt`. Se usan como guía y especificación de proceso; no se
+ejecutan en runtime. El texto completo de la licencia está en `LICENSE`.
