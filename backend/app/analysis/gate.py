@@ -10,7 +10,7 @@ def _as_float(value: object) -> float | None:
         return None
     try:
         numeric = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(numeric):
         return None
@@ -43,6 +43,8 @@ def evaluate_thesis(
     if not isinstance(evidence, list):
         evidence = []
     action = thesis.get("action")
+    if not isinstance(action, str):
+        return "rejected", ["Acción inválida"]
     if action in ("hold", "avoid"):
         return "not_applicable", [f"No aplica: acción {action}"]
     if action != "buy":
@@ -52,7 +54,9 @@ def evaluate_thesis(
     soft: list[str] = []
 
     confidence = _as_float(thesis.get("confidence"))
-    if confidence is None or confidence < 0.5:
+    if confidence is None or not 0 <= confidence <= 1:
+        hard.append("Confianza inválida (0..1)")
+    elif confidence < 0.5:
         hard.append("Confianza insuficiente (<0.5)")
     elif confidence < 0.6:
         soft.append("Confianza en revisión (0.5-0.6)")
@@ -75,13 +79,17 @@ def evaluate_thesis(
         )
 
     horizon = _as_float(thesis.get("horizon_days"))
-    if horizon is None or not 5 <= horizon <= 120:
+    if (
+        horizon is None
+        or not horizon.is_integer()
+        or not 5 <= horizon <= 120
+    ):
         hard.append("Horizonte fuera de rango (5-120)")
 
     if prices_valid:
         reward = target - entry
         risk = entry - stop
-        if reward / risk < 1.5:
+        if reward / risk < 1.5 - 1e-9:
             soft.append("R:R insuficiente (<1.5)")
 
     if not _has_role_observations(evidence, "technical"):

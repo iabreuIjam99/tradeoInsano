@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -14,7 +13,6 @@ from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
 from app.models.thesis import Thesis
 
-_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 _STANCES = {"bullish", "bearish", "neutral"}
 _ACTIONS = {"buy", "hold", "avoid"}
@@ -44,31 +42,20 @@ class ThesisResult:
     created_at: datetime
 
 
-def _loads_dict(source: str) -> dict | None:
-    try:
-        value = json.loads(source)
-    except (TypeError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
 def parse_json_response(text: str) -> dict:
-    """Parse a JSON object, tolerating markdown fences and surrounding text."""
+    """Parse a JSON object, tolerating markdown fences and trailing prose."""
     if not isinstance(text, str):
         raise ValueError("Invalid JSON response")
-    stripped = text.strip()
-    candidates = [stripped]
-    match = _FENCE_RE.search(stripped)
-    if match:
-        candidates.insert(0, match.group(1).strip())
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start != -1 and end > start:
-        candidates.append(stripped[start : end + 1])
-    for candidate in candidates:
-        data = _loads_dict(candidate)
-        if data is not None:
-            return data
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, index)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict):
+            return value
     raise ValueError("Invalid JSON response")
 
 
@@ -77,7 +64,7 @@ def _as_float(value: object) -> float | None:
         return None
     try:
         numeric = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return numeric if math.isfinite(numeric) else None
 
@@ -99,7 +86,7 @@ def _string_list(value: object) -> list[str]:
 
 def _validate_role(data: dict) -> dict:
     stance = data.get("stance")
-    if stance not in _STANCES:
+    if not isinstance(stance, str) or stance not in _STANCES:
         raise AnalysisError("Invalid role stance")
     return {
         "stance": stance,
@@ -111,7 +98,7 @@ def _validate_role(data: dict) -> dict:
 
 def _validate_thesis(data: dict) -> dict:
     action = data.get("action")
-    if action not in _ACTIONS:
+    if not isinstance(action, str) or action not in _ACTIONS:
         raise AnalysisError("Invalid thesis action")
     confidence = _confidence(data.get("confidence"))
 
@@ -119,6 +106,8 @@ def _validate_thesis(data: dict) -> dict:
     stop = _as_float(data.get("stop"))
     target = _as_float(data.get("target"))
     if entry is None or stop is None or target is None:
+        raise AnalysisError("Invalid thesis prices")
+    if entry < 0 or stop < 0 or target < 0:
         raise AnalysisError("Invalid thesis prices")
     if action == "buy" and not (entry > 0 and stop > 0 and target > 0):
         raise AnalysisError("Invalid thesis prices")
@@ -232,10 +221,10 @@ def _build_evidence(context: dict, agents: dict) -> list[dict]:
 
     for role, output in agents.items():
         for observation in (output.get("observations") or [])[:2]:
-            add("observation", f"{role}:{observation}", observation)
+            text = observation.strip()
+            if text:
+                add("observation", f"{role}:{text}", text)
 
-    if len(evidence) < 3:
-        add("bar", as_of, "Datos de mercado disponibles")
     return evidence
 
 
