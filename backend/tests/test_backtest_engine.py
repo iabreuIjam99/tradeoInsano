@@ -92,6 +92,30 @@ class MutatingStrategy:
         return 1.0
 
 
+class NestedPlain:
+    """Twin with nested params, used to check deep-copy snapshots."""
+
+    name = "nested"
+    params: dict[str, object] = {"config": {"calls": 0}}
+
+    def target_exposure(self, history: list[dict]) -> float:
+        return 1.0
+
+
+class NestedMutating:
+    """Mutates a nested params entry while the backtest is running."""
+
+    name = "nested"
+
+    def __init__(self) -> None:
+        self.params: dict[str, object] = {"config": {"calls": 0}}
+
+    def target_exposure(self, history: list[dict]) -> float:
+        nested = self.params["config"]
+        nested["calls"] = int(nested["calls"]) + 1
+        return 1.0
+
+
 def flat_bars(prices: list[float]) -> list[dict]:
     start = date(2025, 1, 1)
     return [
@@ -359,6 +383,18 @@ def test_data_hash_snapshots_stateful_strategy():
     assert plain.params == {"calls": 0}
 
 
+def test_data_hash_snapshots_nested_params():
+    bars = flat_bars([10.0, 11.0, 12.0])
+    config = zero_cost_config()
+
+    mutating = run_backtest("TEST", bars, NestedMutating(), config)
+    plain = run_backtest("TEST", bars, NestedPlain(), config)
+
+    assert mutating.data_hash == plain.data_hash
+    assert mutating.params == {"config": {"calls": 0}}
+    assert plain.params == {"config": {"calls": 0}}
+
+
 def test_two_bars_and_result_shape():
     bars = flat_bars([10.0, 12.0])
 
@@ -401,10 +437,32 @@ def test_target_nan_raises():
         )
 
 
+def test_large_notional_float_noise_is_not_overspend():
+    initial_cash = 10_000_000.0
+    bars = flat_bars([10.0] * 4)
+    config = BacktestConfig(
+        initial_cash=initial_cash,
+        commission_bps=1.0,
+        spread_bps=2.0,
+        slippage_bps=3.0,
+        max_position_pct=1.0,
+    )
+
+    result = run_backtest("TEST", bars, AlwaysLong(), config)
+
+    tolerance = max(1e-9, initial_cash * 1e-12)
+    total_cost = sum(trade.cost for trade in result.trades)
+    assert result.equity[-1]["cash"] >= -tolerance
+    assert result.equity[-1]["equity"] == pytest.approx(
+        initial_cash - total_cost, abs=1e-6
+    )
+
+
 def test_clamp_non_negative_guard():
-    assert _clamp_non_negative(-1e-12, "cash") == 0.0
+    assert _clamp_non_negative(-1e-12, 1_000.0) == 0.0
+    assert _clamp_non_negative(-1.862645149230957e-09, 1e7) == 0.0
     with pytest.raises(ValueError):
-        _clamp_non_negative(-1.0, "cash")
+        _clamp_non_negative(-1.0, 1_000.0)
 
 
 @pytest.mark.parametrize("field", ["open", "close", "high", "low"])
@@ -463,6 +521,14 @@ def test_rejects_out_of_range_config(field: str, bad_value: float):
         run_backtest(
             "TEST", flat_bars([10.0, 11.0]), AlwaysLong(), config
         )
+
+
+def test_rejects_none_date_on_first_bar():
+    bars = flat_bars([10.0, 11.0])
+    bars[0]["date"] = None
+
+    with pytest.raises(ValueError):
+        run_backtest("TEST", bars, AlwaysLong(), zero_cost_config())
 
 
 def test_rejects_duplicate_dates():

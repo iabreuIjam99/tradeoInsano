@@ -8,6 +8,7 @@ simulation never goes short cash or shares.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ from datetime import date
 from typing import Protocol
 
 _EPSILON = 1e-9
+_RELATIVE_TOLERANCE = 1e-12
 _COST_FIELDS = ("commission_bps", "spread_bps", "slippage_bps")
 _PRICE_KEYS = ("open", "close", "high", "low")
 
@@ -54,13 +56,21 @@ class Strategy(Protocol):
     def target_exposure(self, history: list[dict]) -> float: ...
 
 
-def _clamp_non_negative(value: float, label: str) -> float:
-    """Remove float noise at zero without ever inventing cash or shares."""
+def _clamp_non_negative(value: float, scale: float) -> float:
+    """Remove float noise at zero without ever inventing cash or shares.
+
+    The tolerance scales with the magnitude of the numbers involved, so a
+    large notional (where float subtraction leaves ~1e-9 of dust) is clamped
+    while a real overspend still raises.
+    """
+    tolerance = max(_EPSILON, abs(scale) * _RELATIVE_TOLERANCE)
     if value >= 0.0:
         return value
-    if value >= -_EPSILON:
+    if value >= -tolerance:
         return 0.0
-    raise ValueError(f"{label} became negative beyond tolerance: {value}")
+    raise ValueError(
+        f"value became negative beyond tolerance: {value} (scale={scale})"
+    )
 
 
 def _finite_float(value: object, label: str) -> float:
@@ -118,6 +128,8 @@ def _validate_bars(bars: list[dict]) -> None:
                 raise ValueError(f"bar {index} volume must be non-negative")
 
         current_date = bar["date"]
+        if current_date is None:
+            raise ValueError(f"bar {index} date must not be None")
         if previous_date is not None:
             try:
                 if current_date <= previous_date:
@@ -177,7 +189,7 @@ def run_backtest(
     # Snapshot metadata before the loop so a stateful strategy cannot rewrite
     # the reproducibility hash mid-run.
     strategy_name = str(strategy.name)
-    params_snapshot = dict(strategy.params)
+    params_snapshot = copy.deepcopy(dict(strategy.params))
     data_hash = _data_hash(
         symbol, bars, strategy_name, params_snapshot, config
     )
@@ -217,14 +229,20 @@ def run_backtest(
         if quantity > _EPSILON:
             notional = quantity * fill_price
             cost = notional * rate
+            cash_before = cash
+            shares_before = shares
             if side == "buy":
                 cash -= notional + cost
                 shares += quantity
             else:
                 cash += notional - cost
                 shares -= quantity
-            cash = _clamp_non_negative(cash, "cash")
-            shares = _clamp_non_negative(shares, "shares")
+            cash = _clamp_non_negative(
+                cash, max(abs(cash_before), notional)
+            )
+            shares = _clamp_non_negative(
+                shares, max(abs(shares_before), quantity)
+            )
             trades.append(
                 Trade(
                     date=next_bar["date"],
@@ -251,5 +269,5 @@ def run_backtest(
         trades=trades,
         data_hash=data_hash,
         strategy=strategy_name,
-        params=dict(params_snapshot),
+        params=copy.deepcopy(params_snapshot),
     )
