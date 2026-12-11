@@ -36,6 +36,9 @@ interface ReportSummary {
   period_end: string;
   equity_start: number | null;
   equity_end: number | null;
+  equity_start_date: string | null;
+  equity_end_date: string | null;
+  spy_as_of: string | null;
   return_pct: number | null;
   pnl: number | null;
   spy_return_pct: number | null;
@@ -187,6 +190,23 @@ function kindLabel(kind: string): string {
   return kind || "Reporte";
 }
 
+function fmtEquityAlignment(summary: ReportSummary): string {
+  const parts: string[] = [];
+  if (summary.equity_start_date && summary.equity_end_date) {
+    parts.push(
+      `Equity desde ${summary.equity_start_date} hasta ${summary.equity_end_date}`,
+    );
+  } else if (summary.equity_end_date) {
+    parts.push(`Equity hasta ${summary.equity_end_date}`);
+  } else if (summary.equity_start_date) {
+    parts.push(`Equity desde ${summary.equity_start_date}`);
+  }
+  if (summary.spy_as_of) {
+    parts.push(`SPY al ${summary.spy_as_of}`);
+  }
+  return parts.join("; ");
+}
+
 function toneClass(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "text-tradeo-text";
@@ -245,6 +265,9 @@ function normalizeSummary(value: unknown): ReportSummary {
       period_end: "",
       equity_start: null,
       equity_end: null,
+      equity_start_date: null,
+      equity_end_date: null,
+      spy_as_of: null,
       return_pct: null,
       pnl: null,
       spy_return_pct: null,
@@ -267,6 +290,20 @@ function normalizeSummary(value: unknown): ReportSummary {
     period_end: typeof value.period_end === "string" ? value.period_end : "",
     equity_start: toNumber(value.equity_start),
     equity_end: toNumber(value.equity_end),
+    equity_start_date:
+      typeof value.equity_start_date === "string" &&
+      value.equity_start_date.length > 0
+        ? value.equity_start_date
+        : null,
+    equity_end_date:
+      typeof value.equity_end_date === "string" &&
+      value.equity_end_date.length > 0
+        ? value.equity_end_date
+        : null,
+    spy_as_of:
+      typeof value.spy_as_of === "string" && value.spy_as_of.length > 0
+        ? value.spy_as_of
+        : null,
     return_pct: toNumber(value.return_pct),
     pnl: toNumber(value.pnl),
     spy_return_pct: toNumber(value.spy_return_pct),
@@ -735,6 +772,11 @@ export default function ReportsPage() {
                       {fmtPeriod(detail.period_start, detail.period_end)} ·{" "}
                       {fmtDate(detail.created_at)}
                     </p>
+                    {fmtEquityAlignment(summary) && (
+                      <p className="mt-1 text-xs text-tradeo-muted">
+                        {fmtEquityAlignment(summary)}
+                      </p>
+                    )}
                   </div>
                   <Button
                     type="button"
@@ -964,6 +1006,11 @@ export default function ReportsPage() {
                       <p className="mt-1 text-xs text-tradeo-muted">
                         {fmtPeriod(report.period_start, report.period_end)}
                       </p>
+                      {fmtEquityAlignment(itemSummary) && (
+                        <p className="text-[10px] text-tradeo-muted">
+                          {fmtEquityAlignment(itemSummary)}
+                        </p>
+                      )}
                       <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
                         <div className="flex justify-between gap-2">
                           <dt className="text-tradeo-muted">Retorno</dt>

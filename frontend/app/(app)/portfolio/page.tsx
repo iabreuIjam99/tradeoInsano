@@ -343,7 +343,7 @@ export default function PortfolioPage() {
     }
     setCashError("");
     const confirmed = window.confirm(
-      `¿Reiniciar la cartera simulada con ${fmtMoney(cash)}? Se borrarán todas las posiciones y el historial de P&L.`,
+      `¿Reiniciar la cartera simulada con ${fmtMoney(cash)}? Se borrarán las posiciones y el historial de P&L. También borra el historial de reportes y snapshots; las señales/alertas se conservan.`,
     );
     if (!confirmed) return;
 
@@ -370,8 +370,22 @@ export default function PortfolioPage() {
       setLoadError(null);
       setActionError(null);
       setCashError("");
+
+      // Refresco real tras el reset; si falla se conserva el snapshot devuelto.
+      let applied = normalized;
+      try {
+        const freshData = await api<unknown>("/api/portfolio");
+        const refreshed = normalizePortfolio(freshData);
+        if (refreshed) {
+          setSnapshot(refreshed);
+          applied = refreshed;
+        }
+      } catch {
+        // El POST del reset ya devolvió un snapshot válido.
+      }
+
       setNotice(
-        `Cartera reiniciada con ${fmtMoney(normalized.account.initial_cash)}.`,
+        `Cartera reiniciada con ${fmtMoney(applied.account.initial_cash)}.`,
       );
     } catch (err) {
       setActionError(toUiError(err));
