@@ -567,7 +567,7 @@ def test_file_lock_blocks_second_process(tmp_path, monkeypatch):
 
 **Interfaces:**
 - `summary` añade: `provisional: bool`, `provisional_reason: str | None`, `alpha_reason: str | None`, `expected_equity_start_date`, `expected_equity_end_date`.
-- Si falta el snapshot exacto (fecha devuelta ≠ esperada o `None`): `provisional=True`, `alpha_pct=None`, `alpha_reason="snapshots no exactos: ..."`.
+- La fecha esperada de inicio es el **día hábil anterior** a `start` (saltar sábado/domingo; sin calendario de festivos), no `start - 1` calendario: el ciclo solo corre lunes–viernes y un lunes debe comparar contra el viernes. Si falta el snapshot exacto (fecha devuelta ≠ esperada o `None`): `provisional=True`, `alpha_pct=None`, `alpha_reason="snapshots no exactos: ..."`.
 - El cuerpo incluye “Reporte provisional” y “Alpha: no disponible” cuando aplica.
 - UI Reports: badge `PROVISIONAL`, motivo y fechas reales; no pintar alpha si es null.
 

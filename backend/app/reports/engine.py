@@ -13,7 +13,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.alerts.telegram import TelegramNotifier
 from app.core import locks
-from app.core.timeutils import local_day_range_utc, today_local
+from app.core.timeutils import (
+    local_day_range_utc,
+    previous_business_day,
+    today_local,
+)
 from app.models.bar import Bar
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
@@ -374,7 +378,7 @@ def _generate_report_locked(
         if equity_end_date is not None
         else None
     )
-    expected_equity_start_date = start - timedelta(days=1)
+    expected_equity_start_date = previous_business_day(start)
     expected_equity_end_date = end
     provisional = (
         equity_start_date != expected_equity_start_date
@@ -418,6 +422,11 @@ def _generate_report_locked(
             if return_pct is not None and spy_return is not None
             else None
         )
+        if alpha is None:
+            if return_pct is None:
+                alpha_reason = "equity inicial no válida"
+            else:
+                alpha_reason = spy_reason or "sin datos de SPY"
 
     closed = (
         db.query(PaperPosition)
