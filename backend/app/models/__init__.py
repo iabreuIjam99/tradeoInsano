@@ -5,6 +5,7 @@ from app.models.bar import Bar
 from app.models.chart_observation import ChartObservation
 from app.models.equity_snapshot import EquitySnapshot
 from app.models.instrument import Instrument
+from app.models.mission import Mission
 from app.models.news import NewsItem
 from app.models.notification import Notification
 from app.models.paper import PaperAccount, PaperPosition
@@ -23,6 +24,7 @@ __all__ = [
     "ChartObservation",
     "EquitySnapshot",
     "Instrument",
+    "Mission",
     "NewsItem",
     "Notification",
     "PaperAccount",

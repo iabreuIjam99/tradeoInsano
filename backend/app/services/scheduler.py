@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.core.timeutils import today_local
 from app.data.market import sync_watchlist
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
+from app.mission.service import mission_universe
 from app.models.paper import PaperPosition
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
@@ -141,24 +142,37 @@ def _mark_positions(db: Session) -> tuple[list, list[str]]:
 
 
 def _analysis_symbols(
-    db: Session, limit: int = _MAX_SYMBOLS
+    db: Session, limit: int | None = None
 ) -> list[str]:
-    """Pick the least recently analyzed watchlist symbols.
+    """Pick the least recently analyzed symbols from the mission universe.
 
-    Symbols without any thesis come first, then the oldest
-    ``Thesis.created_at``. Ties are stable by symbol.
+    When the mission defines an explicit universe only those symbols are
+    considered; ``[]``/no mission means the whole watchlist. Symbols without
+    any thesis come first, then the oldest ``Thesis.created_at``. Ties are
+    stable by symbol.
     """
+    resolved = _MAX_SYMBOLS if limit is None else int(limit)
+    if resolved < 1:
+        return []
+
     last_seen = func.max(Thesis.created_at)
-    rows = (
+    query = (
         db.query(WatchlistItem.symbol)
         .outerjoin(Thesis, Thesis.symbol == WatchlistItem.symbol)
         .group_by(WatchlistItem.symbol)
-        .order_by(
+    )
+    universe = mission_universe(db)
+    if universe:
+        # Symbols are normalized to upper-case in the mission, while legacy
+        # watchlist rows may still be mixed case.
+        query = query.filter(func.upper(WatchlistItem.symbol).in_(universe))
+    rows = (
+        query.order_by(
             last_seen.is_(None).desc(),
             last_seen.asc(),
             WatchlistItem.symbol.asc(),
         )
-        .limit(limit)
+        .limit(resolved)
         .all()
     )
     return [row[0] for row in rows]

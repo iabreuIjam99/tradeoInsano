@@ -14,6 +14,7 @@ from functools import wraps
 from sqlalchemy.exc import IntegrityError
 
 from app.core.timeutils import today_local
+from app.mission.service import mission_settings
 from app.models.bar import Bar
 from app.models.equity_snapshot import EquitySnapshot
 from app.models.paper import PaperAccount, PaperPosition
@@ -65,7 +66,12 @@ def _setting_float(store: SecretsStore, key: str, default: float) -> float:
 
 
 def get_portfolio_settings(db) -> dict:
-    """Read ``portfolio.*`` settings with safe defaults."""
+    """Read ``portfolio.*`` settings with safe defaults.
+
+    A valid mission overlays every sizing value (and its ``reference_capital``
+    becomes ``initial_cash``); without a mission, or when the stored mission is
+    corrupt, the ``portfolio.*`` values keep working as the fallback.
+    """
     store = SecretsStore(db)
     initial_cash = _setting_float(
         store, "portfolio.initial_cash", _DEFAULTS["initial_cash"]
@@ -106,13 +112,22 @@ def get_portfolio_settings(db) -> dict:
     if not 0 < max_daily_loss_pct <= 1:
         max_daily_loss_pct = _DEFAULTS["max_daily_loss_pct"]
 
-    return {
+    settings = {
         "initial_cash": initial_cash,
         "risk_per_trade_pct": risk_pct,
         "max_position_pct": max_position_pct,
         "max_positions": max_positions,
         "max_daily_loss_pct": max_daily_loss_pct,
     }
+
+    mission = mission_settings(db)
+    if mission is not None:
+        settings["initial_cash"] = mission["reference_capital"]
+        settings["risk_per_trade_pct"] = mission["risk_per_trade_pct"]
+        settings["max_position_pct"] = mission["max_position_pct"]
+        settings["max_positions"] = mission["max_positions"]
+        settings["max_daily_loss_pct"] = mission["max_daily_loss_pct"]
+    return settings
 
 
 def get_account(db) -> PaperAccount:
