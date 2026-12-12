@@ -30,6 +30,14 @@ _EDITABLE_FIELDS = frozenset(
 _CSV_REQUIRED = ("symbol", "quantity", "avg_cost")
 
 
+class DuplicateSymbolError(ValueError):
+    """The real portfolio already has a position for that symbol.
+
+    Subclasses ``ValueError`` so existing callers keep working, but it lets
+    the API answer 409 for a real conflict instead of guessing from state.
+    """
+
+
 def _finite_positive(value: object, field: str) -> float:
     """Return ``value`` as a finite float > 0 or raise ``ValueError``."""
     if isinstance(value, bool):
@@ -115,7 +123,9 @@ def create_real_position(
         .first()
     )
     if existing is not None:
-        raise ValueError(f"ya existe una posición real para {normalized}")
+        raise DuplicateSymbolError(
+            f"ya existe una posición real para {normalized}"
+        )
 
     position = RealPosition(
         symbol=normalized,
@@ -129,7 +139,7 @@ def create_real_position(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ValueError(
+        raise DuplicateSymbolError(
             f"ya existe una posición real para {normalized}"
         ) from exc
     db.refresh(position)
@@ -165,6 +175,20 @@ def update_real_position(
     if "notes" in fields:
         validated["notes"] = _validate_notes(fields["notes"])
 
+    if "symbol" in validated:
+        duplicate = (
+            db.query(RealPosition)
+            .filter(
+                RealPosition.symbol == validated["symbol"],
+                RealPosition.id != position_id,
+            )
+            .first()
+        )
+        if duplicate is not None:
+            raise DuplicateSymbolError(
+                f"ya existe una posición real para {validated['symbol']}"
+            )
+
     for key, value in validated.items():
         setattr(position, key, value)
 
@@ -172,7 +196,7 @@ def update_real_position(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ValueError(
+        raise DuplicateSymbolError(
             "ya existe una posición real para ese símbolo"
         ) from exc
     db.refresh(position)

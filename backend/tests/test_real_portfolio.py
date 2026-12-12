@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from datetime import date, datetime, timedelta
 
@@ -13,6 +14,7 @@ from app.models.bar import Bar
 from app.models.paper import PaperAccount, PaperPosition
 from app.models.real import RealPosition
 from app.portfolio.real import (
+    DuplicateSymbolError,
     create_real_position,
     delete_real_position,
     import_real_positions_csv,
@@ -206,6 +208,24 @@ def test_update_rejects_duplicate_symbol(db_session):
 
     db_session.expire_all()
     assert db_session.get(RealPosition, msft.id).symbol == "MSFT"
+
+
+def test_duplicate_symbol_error_is_cause_specific(db_session):
+    create_real_position(db_session, symbol="AAPL", quantity=1, avg_cost=10)
+    msft = create_real_position(db_session, symbol="MSFT", quantity=1, avg_cost=20)
+
+    with pytest.raises(DuplicateSymbolError):
+        create_real_position(db_session, symbol="aapl", quantity=1, avg_cost=10)
+    with pytest.raises(DuplicateSymbolError):
+        update_real_position(db_session, msft.id, symbol="aapl")
+
+    with pytest.raises(ValueError) as invalid_create:
+        create_real_position(db_session, symbol="AAPL", quantity=0, avg_cost=10)
+    assert not isinstance(invalid_create.value, DuplicateSymbolError)
+
+    with pytest.raises(ValueError) as invalid_update:
+        update_real_position(db_session, msft.id, quantity=0)
+    assert not isinstance(invalid_update.value, DuplicateSymbolError)
 
 
 def test_snapshot_without_price_marks_at_cost(db_session):
@@ -517,6 +537,75 @@ def test_real_update_partial_and_errors(client):
     assert second["id"] != first["id"]
 
 
+def test_real_conflict_only_for_duplicate_symbols(client):
+    auth = _auth(client)
+    aapl = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={"symbol": "AAPL", "quantity": 1, "avg_cost": 10},
+    ).json()
+    msft = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={"symbol": "MSFT", "quantity": 1, "avg_cost": 20},
+    ).json()
+    tomorrow = (today_local() + timedelta(days=1)).isoformat()
+
+    # Validation errors must never masquerade as conflicts, even when the
+    # symbol already exists or is the row's own symbol.
+    invalid_create = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={
+            "symbol": "AAPL",
+            "quantity": 1,
+            "avg_cost": 10,
+            "opened_at": tomorrow,
+        },
+    )
+    assert invalid_create.status_code == 422
+    assert "futuro" in invalid_create.json()["detail"]
+
+    own_symbol = client.put(
+        f"/api/real-portfolio/{aapl['id']}",
+        headers=auth,
+        json={"symbol": "AAPL", "opened_at": tomorrow},
+    )
+    assert own_symbol.status_code == 422
+    assert "futuro" in own_symbol.json()["detail"]
+
+    # A symbol owned by another row is a real conflict.
+    other_symbol = client.put(
+        f"/api/real-portfolio/{msft['id']}",
+        headers=auth,
+        json={"symbol": "aapl"},
+    )
+    assert other_symbol.status_code == 409
+    assert "AAPL" in other_symbol.json()["detail"]
+
+    # Invalid quantities, nulls and notes are 422, never 409.
+    for payload in (
+        {"quantity": 0},
+        {"quantity": None},
+        {"symbol": None},
+        {"notes": "x" * 501},
+    ):
+        response = client.put(
+            f"/api/real-portfolio/{msft['id']}", headers=auth, json=payload
+        )
+        assert response.status_code == 422, payload
+
+    positions = {
+        item["symbol"]: item
+        for item in client.get("/api/real-portfolio", headers=auth).json()[
+            "positions"
+        ]
+    }
+    assert set(positions) == {"AAPL", "MSFT"}
+    assert positions["AAPL"]["id"] == aapl["id"]
+    assert positions["MSFT"]["id"] == msft["id"]
+
+
 def test_real_import_csv_partial(client):
     auth = _auth(client)
     body = (
@@ -672,22 +761,44 @@ def test_real_router_has_no_trading_routes(client):
     }
 
 
+_EXPORT_PATHS = frozenset({"/api/export/signals.csv", "/api/export/trades.csv"})
+_FORBIDDEN_ROUTE_RE = re.compile(
+    r"(?<![a-z0-9])(?:order|trade|execute|broker)s?(?![a-z0-9])"
+)
+
+
+def test_forbidden_route_pattern_avoids_substring_false_positives():
+    for path in ("/api/reorder", "/api/border", "/api/recorder"):
+        assert _FORBIDDEN_ROUTE_RE.search(path) is None, path
+    for path in (
+        "/api/order",
+        "/api/orders",
+        "/api/trade",
+        "/api/execute",
+        "/api/brokers",
+    ):
+        assert _FORBIDDEN_ROUTE_RE.search(path) is not None, path
+
+
 def test_openapi_has_no_order_trade_execute_or_broker_route(client):
     """No app route can trade, execute, place an order or reach a broker.
 
-    ``/api/export/*`` are read-only GET CSV exports of paper activity, not
-    order routes, so they are excluded (and pinned to GET so the exclusion
-    cannot hide a write endpoint).
+    ``/api/export/*`` are pre-existing read-only GET CSV exports of paper
+    activity, not order routes. They are allowlisted explicitly and pinned to
+    GET so the exception cannot hide a write endpoint; every other path must
+    not contain an order/trade/execute/broker word (word-boundary-ish, so
+    ``reorder``/``border`` do not trip the check).
     """
     paths = client.app.openapi()["paths"]
 
     for path, operations in paths.items():
-        lowered = path.lower()
-        if path.startswith("/api/export/"):
+        if path in _EXPORT_PATHS:
             assert set(operations) <= {"get"}, (path, operations)
             continue
-        for word in ("order", "trade", "execute", "broker"):
-            assert word not in lowered, path
+        assert _FORBIDDEN_ROUTE_RE.search(path.lower()) is None, path
+
+    exported = {path for path in paths if path.startswith("/api/export/")}
+    assert exported == _EXPORT_PATHS
 
 
 def test_app_imports_no_broker_or_order_module():

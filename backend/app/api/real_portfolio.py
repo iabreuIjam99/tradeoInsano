@@ -18,6 +18,7 @@ from app.api.deps import get_current_user, get_db
 from app.models.real import RealPosition
 from app.models.user import User
 from app.portfolio.real import (
+    DuplicateSymbolError,
     create_real_position,
     delete_real_position,
     import_real_positions_csv,
@@ -104,17 +105,15 @@ def _serialize(position: RealPosition) -> dict:
     }
 
 
-def _symbol_exists(db: Session, symbol: str) -> bool:
-    return (
-        db.query(RealPosition).filter(RealPosition.symbol == symbol).first()
-        is not None
+def _conflict_detail(exc: DuplicateSymbolError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT, detail=str(exc)
     )
 
 
-def _duplicate_error(symbol: str) -> HTTPException:
+def _invalid_detail(exc: ValueError) -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=f"ya existe una posición real para {symbol}",
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
     )
 
 
@@ -143,13 +142,10 @@ def add_real_position(
             opened_at=body.opened_at,
             notes=body.notes or "",
         )
+    except DuplicateSymbolError as exc:
+        raise _conflict_detail(exc) from exc
     except ValueError as exc:
-        if _symbol_exists(db, body.symbol):
-            raise _duplicate_error(body.symbol) from exc
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+        raise _invalid_detail(exc) from exc
     record_audit(
         db,
         actor=h.username,
@@ -175,14 +171,10 @@ def edit_real_position(
         )
     try:
         position = update_real_position(db, position_id, **fields)
+    except DuplicateSymbolError as exc:
+        raise _conflict_detail(exc) from exc
     except ValueError as exc:
-        symbol = fields.get("symbol")
-        if isinstance(symbol, str) and _symbol_exists(db, symbol):
-            raise _duplicate_error(symbol) from exc
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+        raise _invalid_detail(exc) from exc
     if position is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -234,10 +226,7 @@ def import_real_portfolio(
     try:
         result = import_real_positions_csv(db, body.csv)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+        raise _invalid_detail(exc) from exc
     record_audit(
         db,
         actor=h.username,
