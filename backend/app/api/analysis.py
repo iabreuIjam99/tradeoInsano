@@ -24,6 +24,7 @@ from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.user import User
 from app.services.audit import record_audit
+from app.theses.graph import position_outcome, thesis_graph
 from app.vision.service import (
     VisionSession,
     vision_audit_event,
@@ -246,6 +247,33 @@ def _notification_payload(row) -> dict:
     }
 
 
+def _latest_signal(db: Session, thesis_id: int) -> Signal | None:
+    return (
+        db.query(Signal)
+        .filter(Signal.thesis_id == thesis_id)
+        .order_by(Signal.created_at.desc(), Signal.id.desc())
+        .first()
+    )
+
+
+def _latest_position(db: Session, thesis_id: int) -> PaperPosition | None:
+    return (
+        db.query(PaperPosition)
+        .filter(PaperPosition.thesis_id == thesis_id)
+        .order_by(
+            PaperPosition.created_at.desc(), PaperPosition.id.desc()
+        )
+        .first()
+    )
+
+
+def _chart_vision(row: Thesis) -> dict | None:
+    for item in _json_list(row.evidence_json):
+        if isinstance(item, dict) and item.get("kind") == "chart_vision":
+            return item
+    return None
+
+
 @router.post("/run")
 def run_analysis_endpoint(
     body: RunIn,
@@ -383,6 +411,17 @@ def list_theses(
     return {"theses": [_summary(row) for row in rows]}
 
 
+@router.get("/theses/graph")
+@alias_router.get("/theses/graph")
+def get_thesis_graph(
+    limit: int = Query(default=20, ge=1, le=100),
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Return the read-only mission -> thesis -> result graph."""
+    return thesis_graph(db, limit=limit)
+
+
 @router.get("/theses/{thesis_id}")
 @alias_router.get("/theses/{thesis_id}")
 def get_thesis(
@@ -393,4 +432,15 @@ def get_thesis(
     row = db.get(Thesis, thesis_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Thesis not found")
-    return _detail(row)
+    detail = _detail(row)
+    signal = _latest_signal(db, row.id)
+    position = _latest_position(db, row.id)
+    detail["signal"] = _signal_payload(signal) if signal is not None else None
+    detail["position"] = (
+        _position_payload(position) if position is not None else None
+    )
+    detail["outcome"] = (
+        position_outcome(db, position) if position is not None else None
+    )
+    detail["chart_vision"] = _chart_vision(row)
+    return detail
