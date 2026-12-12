@@ -7,6 +7,7 @@ mission is absent or corrupt, and restrict the daily cycle to its universe.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 import pytest
@@ -579,3 +580,239 @@ def test_corrupt_mission_does_not_break_new_account(db_session):
     account = get_account(db_session)
 
     assert account.initial_cash == pytest.approx(10_000.0)
+
+
+# ---------------------------------------------------------------------------
+# API /api/mission
+# ---------------------------------------------------------------------------
+
+DEFAULT_API_PAYLOAD = {
+    "name": "Misión principal",
+    "reference_capital": 10_000.0,
+    "tolerance": "moderada",
+    "universe": [],
+    "max_position_pct": 0.25,
+    "max_daily_loss_pct": 0.05,
+    "max_positions": 5,
+    "risk_per_trade_pct": 0.01,
+}
+
+DEFAULT_API_LIMITS = {
+    "reference_capital": 10_000.0,
+    "risk_per_trade_pct": 0.01,
+    "risk_per_trade_dollars": 100.0,
+    "max_position_pct": 0.25,
+    "max_position_dollars": 2_500.0,
+    "max_daily_loss_pct": 0.05,
+    "max_daily_loss_dollars": 500.0,
+    "max_positions": 5,
+    "stop_loss_pct": 0.08,
+}
+
+
+def auth_headers(client) -> dict:
+    client.post("/api/auth/setup", json={"password": "secreto123"})
+    token = client.post(
+        "/api/auth/login", json={"password": "secreto123"}
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def seed_api_watchlist(db, *symbols: str) -> None:
+    for symbol in symbols:
+        db.add(WatchlistItem(symbol=symbol))
+    db.commit()
+
+
+def test_api_requires_auth(client):
+    assert client.get("/api/mission").status_code == 401
+    assert (
+        client.put(
+            "/api/mission", json={"reference_capital": 10_000.0}
+        ).status_code
+        == 401
+    )
+
+
+def test_get_without_mission_returns_defaults(client):
+    headers = auth_headers(client)
+
+    body = client.get("/api/mission", headers=headers).json()
+
+    assert body == {
+        "mission": None,
+        "defaults": DEFAULT_API_PAYLOAD,
+        "universe": [],
+        "limits": DEFAULT_API_LIMITS,
+    }
+
+
+def test_put_creates_mission_and_get_reflects_it(client, db):
+    seed_api_watchlist(db, "AAPL", "MSFT")
+    headers = auth_headers(client)
+
+    response = client.put(
+        "/api/mission",
+        headers=headers,
+        json={
+            "name": "Misión de prueba",
+            "reference_capital": 20_000.0,
+            "tolerance": "conservadora",
+            "universe": ["aapl"],
+            "max_position_pct": 0.15,
+            "max_daily_loss_pct": 0.02,
+            "max_positions": 3,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mission"] == {
+        "name": "Misión de prueba",
+        "reference_capital": 20_000.0,
+        "tolerance": "conservadora",
+        "universe": ["AAPL"],
+        "max_position_pct": 0.15,
+        "max_daily_loss_pct": 0.02,
+        "max_positions": 3,
+        "risk_per_trade_pct": 0.005,
+    }
+    assert body["universe"] == ["AAPL", "MSFT"]
+    assert body["limits"]["risk_per_trade_dollars"] == pytest.approx(100.0)
+    assert body["limits"]["max_position_dollars"] == pytest.approx(3_000.0)
+    assert body["limits"]["max_daily_loss_dollars"] == pytest.approx(400.0)
+
+    again = client.get("/api/mission", headers=headers).json()
+    assert again["mission"] == body["mission"]
+
+    settings = get_portfolio_settings(db)
+    assert settings == {
+        "initial_cash": 20_000.0,
+        "risk_per_trade_pct": 0.005,
+        "max_position_pct": 0.15,
+        "max_positions": 3,
+        "max_daily_loss_pct": 0.02,
+    }
+
+
+def test_put_partial_update_merges_and_preserves_fields(client, db):
+    seed_api_watchlist(db, "AAPL", "MSFT")
+    headers = auth_headers(client)
+    client.put(
+        "/api/mission",
+        headers=headers,
+        json={
+            "name": "Base",
+            "reference_capital": 12_000.0,
+            "tolerance": "moderada",
+            "universe": ["AAPL", "MSFT"],
+            "max_position_pct": 0.10,
+            "max_daily_loss_pct": 0.02,
+            "max_positions": 2,
+        },
+    )
+
+    body = client.put(
+        "/api/mission", headers=headers, json={"max_positions": 7}
+    ).json()
+
+    assert body["mission"]["max_positions"] == 7
+    assert body["mission"]["name"] == "Base"
+    assert body["mission"]["reference_capital"] == pytest.approx(12_000.0)
+    assert body["mission"]["tolerance"] == "moderada"
+    assert body["mission"]["max_position_pct"] == pytest.approx(0.10)
+    assert body["mission"]["max_daily_loss_pct"] == pytest.approx(0.02)
+    assert body["mission"]["universe"] == ["AAPL", "MSFT"]
+
+
+def test_put_rejects_unknown_universe_symbol(client, db):
+    seed_api_watchlist(db, "AAPL")
+    headers = auth_headers(client)
+
+    response = client.put(
+        "/api/mission",
+        headers=headers,
+        json={"universe": ["AAPL", "ZZZZ"]},
+    )
+
+    assert response.status_code == 422
+    assert "ZZZZ" in response.json()["detail"]
+    assert client.get("/api/mission", headers=headers).json()["mission"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"reference_capital": 0},
+        {"reference_capital": -5},
+        {"tolerance": "temeraria"},
+        {"max_position_pct": 0},
+        {"max_position_pct": 1.5},
+        {"max_daily_loss_pct": 0},
+        {"max_positions": 0},
+        {"max_positions": 21},
+        {"name": ""},
+    ],
+)
+def test_put_rejects_invalid_values(client, payload):
+    headers = auth_headers(client)
+
+    response = client.put("/api/mission", headers=headers, json=payload)
+
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+
+
+def test_limits_math_from_reference_capital(client):
+    headers = auth_headers(client)
+
+    body = client.put(
+        "/api/mission",
+        headers=headers,
+        json={
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+        },
+    ).json()
+
+    limits = body["limits"]
+    assert limits["reference_capital"] == pytest.approx(10_000.0)
+    assert limits["risk_per_trade_pct"] == pytest.approx(0.01)
+    assert limits["risk_per_trade_dollars"] == pytest.approx(100.0)
+    assert limits["max_position_pct"] == pytest.approx(0.25)
+    assert limits["max_position_dollars"] == pytest.approx(2_500.0)
+    assert limits["max_daily_loss_pct"] == pytest.approx(0.05)
+    assert limits["max_daily_loss_dollars"] == pytest.approx(500.0)
+    assert limits["max_positions"] == 5
+    assert limits["stop_loss_pct"] == pytest.approx(0.08)
+
+
+def test_put_records_audit_without_secrets(client, db):
+    seed_api_watchlist(db, "AAPL")
+    headers = auth_headers(client)
+    client.put(
+        "/api/mission",
+        headers=headers,
+        json={
+            "name": "Auditada",
+            "reference_capital": 15_000.0,
+            "tolerance": "agresiva",
+            "universe": ["AAPL"],
+        },
+    )
+
+    events = client.get("/api/audit?limit=50", headers=headers).json()
+    mission_events = [
+        event for event in events if event["action"] == "mission.updated"
+    ]
+
+    assert mission_events
+    detail = mission_events[0]["detail"]
+    assert detail["name"] == "Auditada"
+    assert detail["reference_capital"] == pytest.approx(15_000.0)
+    assert detail["tolerance"] == "agresiva"
+    assert detail["universe"] == ["AAPL"]
+    raw = json.dumps(detail).lower()
+    assert "secret" not in raw
+    assert "token" not in raw
+    assert "api_key" not in raw

@@ -62,6 +62,7 @@ def create_app() -> FastAPI:
     from app.api import analysis, audit, auth, dashboard, health
     from app.api import backtest as backtest_router
     from app.api import market as market_router
+    from app.api import mission as mission_router
     from app.api import portfolio as portfolio_router
     from app.api import real_portfolio as real_portfolio_router
     from app.api import reports as reports_router
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.scheduler_router, prefix="/api")
     app.include_router(market_router.router, prefix="/api")
     app.include_router(watchlist_router.router, prefix="/api")
+    app.include_router(mission_router.router, prefix="/api")
     app.include_router(backtest_router.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
     app.include_router(analysis.alias_router, prefix="/api")
