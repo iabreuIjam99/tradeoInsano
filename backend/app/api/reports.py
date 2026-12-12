@@ -101,7 +101,8 @@ def create_report(
         )
     send = bool(body.send) if body is not None else False
     report = generate_report(db, kind, send=send)
-    detail = report_to_dict(report)
+    created = bool(getattr(report, "_was_created", False))
+    detail = report_to_dict(report, created=created)
     record_audit(
         db,
         actor=h.username,
@@ -110,6 +111,7 @@ def create_report(
             "kind": report.kind,
             "period_end": report.period_end.isoformat(),
             "id": report.id,
+            "created": created,
         },
     )
     return detail

@@ -105,6 +105,15 @@ def test_freshness_thresholds():
     assert freshness(today - timedelta(days=6), today) is True
 
 
+def test_freshness_uses_local_today(monkeypatch):
+    monkeypatch.setattr(
+        "app.data.market.today_local", lambda: date(2026, 12, 10)
+    )
+
+    assert freshness(date(2026, 12, 5)) is False
+    assert freshness(date(2026, 12, 4)) is True
+
+
 def test_stale_flag_on_sync(db_session):
     result = sync_symbol(
         db_session, "AAPL", FakeProvider(bars=make_bars(2, age_days=6))

@@ -238,7 +238,7 @@ def _notify_report(db, report: Report, notifier) -> None:
         db.commit()
 
 
-def _dispatch_report(db, report: Report, notifier) -> None:
+def dispatch_report(db, report: Report, notifier) -> None:
     own_notifier = False
     active = notifier
     if active is None:
@@ -251,7 +251,7 @@ def _dispatch_report(db, report: Report, notifier) -> None:
             active.close()
 
 
-def report_to_dict(report: Report) -> dict:
+def report_to_dict(report: Report, *, created: bool = False) -> dict:
     try:
         summary = json.loads(report.summary_json)
     except (TypeError, ValueError):
@@ -267,6 +267,7 @@ def report_to_dict(report: Report) -> dict:
         "summary": summary if isinstance(summary, dict) else {},
         "body": report.body_text,
         "gross": True,
+        "created": created,
         "created_at": (
             created_at.isoformat() if created_at is not None else None
         ),
@@ -292,8 +293,9 @@ def generate_report(
         .first()
     )
     if existing is not None:
-        if send:
-            _dispatch_report(db, existing, notifier)
+        # Existing reports are immutable and must never be re-sent by a
+        # later generate call (scheduler or manual) with send=True.
+        existing._was_created = False
         return existing
 
     end_snapshot = snapshot_equity(db, as_of=end)
@@ -430,11 +432,11 @@ def generate_report(
             .filter(Report.kind == kind, Report.period_end == end)
             .one()
         )
-        if send:
-            _dispatch_report(db, existing, notifier)
+        existing._was_created = False
         return existing
     db.refresh(report)
+    report._was_created = True
 
     if send:
-        _dispatch_report(db, report, notifier)
+        dispatch_report(db, report, notifier)
     return report

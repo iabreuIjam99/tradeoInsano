@@ -60,6 +60,7 @@ interface ReportListItem {
   period_start: string;
   period_end: string;
   summary: ReportSummary;
+  created: boolean;
   created_at: string | null;
 }
 
@@ -333,6 +334,7 @@ function normalizeListItem(value: unknown): ReportListItem | null {
     period_start: value.period_start,
     period_end: value.period_end,
     summary: normalizeSummary(value.summary),
+    created: value.created === true,
     created_at:
       typeof value.created_at === "string" ? value.created_at : null,
   };
@@ -506,11 +508,14 @@ export default function ReportsPage() {
       detailRequestRef.current += 1;
       setDetail(report);
       setLoadingReportId(null);
+      const label = kindLabel(kind).toLowerCase();
       setGenerateFeedback({
         kind: "ok",
-        message: sendTelegram
-          ? `Reporte ${kindLabel(kind).toLowerCase()} generado; envío por Telegram solicitado.`
-          : `Reporte ${kindLabel(kind).toLowerCase()} generado.`,
+        message: report.created
+          ? sendTelegram
+            ? `Reporte ${label} generado; envío por Telegram solicitado.`
+            : `Reporte ${label} generado.`
+          : `Reporte ${label} existente; no se reenvió.`,
       });
       void loadReports(true);
     } catch (err) {

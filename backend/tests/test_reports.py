@@ -311,8 +311,10 @@ def test_report_existing_send_true_notifies_once(client, db_session):
     end = date(2025, 1, 2)
     add_snapshot(db_session, start, 10_000.0)
     add_snapshot(db_session, end, 10_100.0)
-    report = generate_report(db_session, "daily", as_of=end)
     notifier = FakeNotifier()
+    report = generate_report(
+        db_session, "daily", as_of=end, send=True, notifier=notifier
+    )
 
     same = generate_report(
         db_session, "daily", as_of=end, send=True, notifier=notifier
@@ -322,6 +324,8 @@ def test_report_existing_send_true_notifies_once(client, db_session):
     )
 
     assert same.id == report.id == again.id
+    assert report_to_dict(report, created=True)["created"] is True
+    assert report_to_dict(same)["created"] is False
     rows = (
         db_session.query(Notification)
         .filter(Notification.dedupe_key.like("report:%"))

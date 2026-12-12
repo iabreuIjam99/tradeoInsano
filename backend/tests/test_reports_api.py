@@ -116,10 +116,18 @@ def test_generate_list_detail_and_csv(client, db):
     assert created.status_code == 200
     body = created.json()
     assert body["kind"] == "daily"
+    assert body["created"] is True
     assert body["body"]
     assert body["summary"]["spy_return_pct"] == pytest.approx(0.01)
     report_id = body["id"]
     assert db.get(Report, report_id) is not None
+
+    again = client.post(
+        "/api/reports/daily", headers=headers, json={"send": True}
+    )
+    assert again.status_code == 200
+    assert again.json()["id"] == report_id
+    assert again.json()["created"] is False
 
     listing = client.get("/api/reports?limit=20", headers=headers)
     assert listing.status_code == 200
@@ -251,6 +259,36 @@ def test_scheduler_weekly_only_on_friday(
     run_daily_cycle(db_session, llm=object())
 
     assert calls == ["daily"]
+
+
+def test_scheduler_only_sends_created_reports(
+    client, db_session, monkeypatch
+):
+    sent: list[str] = []
+    friday = date(2025, 1, 3)
+    monkeypatch.setattr(scheduler, "today_local", lambda: friday)
+    monkeypatch.setattr(
+        scheduler, "snapshot_equity", lambda db: None
+    )
+    monkeypatch.setattr(
+        scheduler, "sync_watchlist", lambda db: []
+    )
+
+    def fake_generate(db, kind, *, send=False, notifier=None):
+        report = _fake_report(kind, friday, 1)
+        report._was_created = kind == "weekly"
+        return report
+
+    monkeypatch.setattr(scheduler, "generate_report", fake_generate)
+    monkeypatch.setattr(
+        scheduler,
+        "dispatch_report",
+        lambda db, report, notifier: sent.append(report.kind),
+    )
+
+    run_daily_cycle(db_session, llm=object())
+
+    assert sent == ["weekly"]
 
 
 def test_scheduler_report_error_does_not_abort(

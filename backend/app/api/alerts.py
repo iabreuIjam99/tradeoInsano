@@ -24,6 +24,8 @@ class AlertSettingsIn(BaseModel):
     enabled: bool | None = None
     max_per_day: int | None = Field(default=None, ge=0, le=100)
     cooldown_days: int | None = Field(default=None, ge=0, le=365)
+    analysis_enabled: bool | None = None
+    signals_enabled: bool | None = None
     model_config = ConfigDict(extra="forbid")
 
 

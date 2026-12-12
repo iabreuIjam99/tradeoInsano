@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
+from app.alerts.service import set_alert_settings
 from app.llm.client import LLMError, LLMResult
 from app.models.audit import AuditEvent
 from app.models.backtest import BacktestRun
@@ -12,7 +13,7 @@ from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
-from app.services.scheduler import run_daily_cycle
+from app.services.scheduler import _analysis_symbols, run_daily_cycle
 
 TECHNICAL = {
     "stance": "bullish",
@@ -211,3 +212,63 @@ def test_cycle_without_llm_is_skipped(client, db_session):
     detail = json.loads(audits[0].detail_json)
     assert detail["reason"] == "llm_not_configured"
     assert detail["trigger"] == "scheduled"
+
+
+def _add_thesis_at(db, symbol: str, when: datetime) -> None:
+    db.add(
+        Thesis(
+            symbol=symbol,
+            action="hold",
+            confidence=0.5,
+            entry=100.0,
+            stop=95.0,
+            target=110.0,
+            horizon_days=30,
+            thesis_text="histórica",
+            evidence_json="[]",
+            risks_json="[]",
+            agent_outputs_json="{}",
+            gate_status="not_applicable",
+            gate_reasons_json="[]",
+            model="fake",
+            usage_json="{}",
+            created_at=when,
+        )
+    )
+
+
+def test_analysis_symbols_rotates_by_last_thesis(client, db_session):
+    for symbol in ("A", "B", "C", "D", "E", "F"):
+        db_session.add(WatchlistItem(symbol=symbol))
+    _add_thesis_at(db_session, "B", datetime(2025, 1, 1, 12, 0))
+    _add_thesis_at(db_session, "A", datetime(2025, 2, 1, 12, 0))
+    db_session.commit()
+
+    selected = _analysis_symbols(db_session)
+
+    assert selected == ["C", "D", "E", "F", "B"]
+    assert "A" not in selected
+
+
+def test_cycle_skips_analysis_when_disabled(client, db_session, monkeypatch):
+    seed_symbol(db_session, "AAPL")
+    set_alert_settings(db_session, {"analysis_enabled": False})
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeLLM()
+
+    summary = run_daily_cycle(db_session, llm=fake)
+
+    assert summary["status"] == "skipped"
+    assert summary["reason"] == "analysis_disabled"
+    assert summary["symbols"] == []
+    assert fake.calls == []
+    assert db_session.query(Thesis).count() == 0
+    skipped = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.skipped")
+        .all()
+    )
+    detail = json.loads(skipped[-1].detail_json)
+    assert detail["reason"] == "analysis_disabled"

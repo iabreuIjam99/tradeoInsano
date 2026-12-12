@@ -13,6 +13,7 @@ from app.alerts.service import (
     get_alert_settings,
     notify_signal,
     process_thesis,
+    retry_pending_notifications,
     set_alert_settings,
 )
 from app.alerts.telegram import TelegramError
@@ -88,24 +89,57 @@ class FakeNotifier:
         self.sent.append(text)
 
 
+class FlakyNotifier:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.sent: list[str] = []
+
+    def send(self, text: str) -> None:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("boom")
+        self.sent.append(text)
+
+
 def test_alert_settings_roundtrip(db_session):
     assert get_alert_settings(db_session) == {
         "enabled": True,
         "max_per_day": 3,
         "cooldown_days": 3,
+        "analysis_enabled": True,
+        "signals_enabled": True,
     }
 
     updated = set_alert_settings(
         db_session,
-        {"enabled": False, "max_per_day": 1, "cooldown_days": 7},
+        {
+            "enabled": False,
+            "max_per_day": 1,
+            "cooldown_days": 7,
+            "analysis_enabled": False,
+            "signals_enabled": False,
+        },
     )
 
     assert updated == {
         "enabled": False,
         "max_per_day": 1,
         "cooldown_days": 7,
+        "analysis_enabled": False,
+        "signals_enabled": False,
     }
     assert get_alert_settings(db_session) == updated
+
+
+def test_create_signal_disabled_by_settings(db_session):
+    thesis = add_thesis(db_session)
+    set_alert_settings(db_session, {"signals_enabled": False})
+
+    assert (
+        create_signal(db_session, thesis, today=date(2025, 1, 2))
+        is None
+    )
+    assert db_session.query(Signal).count() == 0
 
 
 def test_signal_from_approved_buy(db_session):
@@ -445,6 +479,100 @@ def test_notify_generic_telegram_exception_keeps_inapp(db_session):
     assert by_channel["inapp"].status == "sent"
     assert by_channel["telegram"].status == "failed"
     assert db_session.query(Notification).count() == 2
+
+
+def test_failed_telegram_is_retried_by_notify_signal(db_session):
+    thesis = add_thesis(db_session)
+    signal = create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    )
+    assert signal is not None
+    flaky = FlakyNotifier()
+
+    first = notify_signal(
+        db_session, signal, thesis, notifier=flaky
+    )
+    by_channel = {item.channel: item for item in first}
+    assert by_channel["inapp"].status == "sent"
+    assert by_channel["telegram"].status == "failed"
+
+    retry = FakeNotifier()
+    second = notify_signal(
+        db_session, signal, thesis, notifier=retry
+    )
+
+    assert [item.channel for item in second] == ["telegram"]
+    assert second[0].status == "sent"
+    assert len(retry.sent) == 1
+    assert db_session.query(Notification).count() == 2
+    assert (
+        db_session.query(Notification)
+        .filter(Notification.channel == "inapp")
+        .count()
+        == 1
+    )
+
+
+def test_retry_pending_notifications_skips_reports(db_session):
+    thesis = add_thesis(db_session)
+    signal = create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    )
+    assert signal is not None
+    notify_signal(
+        db_session, signal, thesis, notifier=FailingNotifier()
+    )
+    db_session.add(
+        Notification(
+            signal_id=0,
+            channel="telegram",
+            title="old report",
+            body="old report",
+            priority="normal",
+            dedupe_key="report:telegram:daily:2025-01-01",
+            status="pending",
+        )
+    )
+    db_session.commit()
+    retry = FakeNotifier()
+
+    retried = retry_pending_notifications(db_session, retry)
+
+    assert len(retried) == 1
+    assert retried[0].channel == "telegram"
+    assert retried[0].status == "sent"
+    assert len(retry.sent) == 1
+    assert (
+        db_session.query(Notification)
+        .filter(Notification.channel == "inapp")
+        .count()
+        == 1
+    )
+    report_row = (
+        db_session.query(Notification)
+        .filter(Notification.dedupe_key.like("report:%"))
+        .one()
+    )
+    assert report_row.status == "pending"
+
+
+def test_retry_pending_without_notifier_is_noop(db_session):
+    thesis = add_thesis(db_session)
+    signal = create_signal(
+        db_session, thesis, today=date(2025, 1, 2)
+    )
+    assert signal is not None
+    notify_signal(
+        db_session, signal, thesis, notifier=FailingNotifier()
+    )
+
+    assert retry_pending_notifications(db_session) == []
+    row = (
+        db_session.query(Notification)
+        .filter(Notification.channel == "telegram")
+        .one()
+    )
+    assert row.status == "failed"
 
 
 def test_preexisting_notification_is_not_sent_again(db_session):

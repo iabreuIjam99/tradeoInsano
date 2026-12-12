@@ -8,9 +8,14 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.alerts.service import process_thesis
+from app.alerts.service import (
+    get_alert_settings,
+    process_thesis,
+    retry_pending_notifications,
+)
 from app.alerts.telegram import TelegramNotifier
 from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
@@ -22,14 +27,14 @@ from app.models.paper import PaperPosition
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
 from app.portfolio.service import latest_price_details, mark_and_close
-from app.reports.engine import generate_report
+from app.reports.engine import dispatch_report, generate_report
 from app.reports.snapshots import snapshot_equity
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
 
 DAILY_CYCLE_JOB_ID = "daily_cycle"
-_MAX_SYMBOLS = 3
+_MAX_SYMBOLS = 5
 _UNSET = object()
 
 # Shared by the scheduled job and the manual endpoint so two cycles can never
@@ -83,6 +88,30 @@ def _mark_positions(db: Session) -> tuple[list, list[str]]:
     return closed, price_errors
 
 
+def _analysis_symbols(
+    db: Session, limit: int = _MAX_SYMBOLS
+) -> list[str]:
+    """Pick the least recently analyzed watchlist symbols.
+
+    Symbols without any thesis come first, then the oldest
+    ``Thesis.created_at``. Ties are stable by symbol.
+    """
+    last_seen = func.max(Thesis.created_at)
+    rows = (
+        db.query(WatchlistItem.symbol)
+        .outerjoin(Thesis, Thesis.symbol == WatchlistItem.symbol)
+        .group_by(WatchlistItem.symbol)
+        .order_by(
+            last_seen.is_(None).desc(),
+            last_seen.asc(),
+            WatchlistItem.symbol.asc(),
+        )
+        .limit(limit)
+        .all()
+    )
+    return [row[0] for row in rows]
+
+
 def _analyze_symbols(
     db: Session,
     llm,
@@ -94,13 +123,7 @@ def _analyze_symbols(
     notifier,
     price_errors: list[str] | None = None,
 ) -> dict:
-    symbols = [
-        row[0]
-        for row in db.query(WatchlistItem.symbol)
-        .order_by(WatchlistItem.symbol)
-        .limit(_MAX_SYMBOLS)
-        .all()
-    ]
+    symbols = _analysis_symbols(db)
 
     results: list[dict] = []
     for symbol in symbols:
@@ -165,11 +188,19 @@ def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
     for kind in kinds:
         try:
             report = generate_report(
-                db, kind, send=True, notifier=notifier
+                db, kind, send=False, notifier=notifier
             )
         except Exception:  # noqa: BLE001 - one report must not abort
             logger.warning("Could not generate %s report", kind, exc_info=True)
             continue
+        created = bool(getattr(report, "_was_created", False))
+        if created:
+            try:
+                dispatch_report(db, report, notifier)
+            except Exception:  # noqa: BLE001 - send must not abort
+                logger.warning(
+                    "Could not send %s report", kind, exc_info=True
+                )
         record_audit(
             db,
             actor=actor,
@@ -178,6 +209,7 @@ def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
                 "kind": report.kind,
                 "period_end": report.period_end.isoformat(),
                 "id": report.id,
+                "created": created,
             },
         )
 
@@ -189,7 +221,7 @@ def run_daily_cycle(
     llm=None,
     notifier=_UNSET,
 ) -> dict:
-    """Mark paper positions, sync, analyze and process up to three symbols."""
+    """Mark paper positions, sync, analyze and process up to five symbols."""
     ran_at = datetime.now(UTC).isoformat()
     sync_results = _sync_watchlist_safe(db)
     _closed, price_errors = _mark_positions(db)
@@ -199,7 +231,33 @@ def run_daily_cycle(
         notifier = TelegramNotifier.from_settings(db)
 
     try:
-        if llm is None:
+        if notifier is not None:
+            try:
+                retry_pending_notifications(db, notifier)
+            except Exception:  # noqa: BLE001 - retry must not abort
+                db.rollback()
+                logger.warning(
+                    "Could not retry pending notifications", exc_info=True
+                )
+
+        if not get_alert_settings(db)["analysis_enabled"]:
+            detail = {
+                "ran_at": ran_at,
+                "trigger": trigger,
+                "reason": "analysis_disabled",
+            }
+            record_audit(
+                db, actor=actor, action="cycle.skipped", detail=detail
+            )
+            summary = {
+                **detail,
+                "status": "skipped",
+                "symbols": [],
+                "analyzed": 0,
+                "errors": 0,
+                "price_errors": price_errors,
+            }
+        elif llm is None:
             try:
                 client = LLMClient.from_settings(db)
             except LLMNotConfigured:

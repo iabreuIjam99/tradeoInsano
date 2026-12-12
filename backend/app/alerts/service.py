@@ -32,6 +32,8 @@ _ALERT_DEFAULTS = {
     "enabled": True,
     "max_per_day": 3,
     "cooldown_days": 3,
+    "analysis_enabled": True,
+    "signals_enabled": True,
 }
 _ACTIVE_SIGNAL_STATUSES = ("created", "active")
 
@@ -107,6 +109,14 @@ def get_alert_settings(db) -> dict:
         "enabled": enabled,
         "max_per_day": max_per_day,
         "cooldown_days": cooldown_days,
+        "analysis_enabled": _as_bool(
+            store.get("analysis.enabled"),
+            _ALERT_DEFAULTS["analysis_enabled"],
+        ),
+        "signals_enabled": _as_bool(
+            store.get("signals.enabled"),
+            _ALERT_DEFAULTS["signals_enabled"],
+        ),
     }
 
 
@@ -137,6 +147,18 @@ def set_alert_settings(db, values: dict) -> dict:
                 )
             ),
         )
+    if "analysis_enabled" in values:
+        enabled = _as_bool(
+            values["analysis_enabled"],
+            _ALERT_DEFAULTS["analysis_enabled"],
+        )
+        store.set("analysis.enabled", "1" if enabled else "0")
+    if "signals_enabled" in values:
+        enabled = _as_bool(
+            values["signals_enabled"],
+            _ALERT_DEFAULTS["signals_enabled"],
+        )
+        store.set("signals.enabled", "1" if enabled else "0")
     return get_alert_settings(db)
 
 
@@ -174,6 +196,8 @@ def create_signal(
         return None
 
     settings = get_alert_settings(db)
+    if not settings["signals_enabled"]:
+        return None
     day = today or today_local()
 
     reference = _finite_number(thesis.reference_close)
@@ -370,33 +394,48 @@ def notify_signal(
         db.add(inapp)
         pending.append(inapp)
 
-    telegram: Notification | None = None
-    if notifier is not None:
-        telegram_key = f"telegram:{signal.dedupe_key}"
-        if not _notification_exists(db, telegram_key):
-            telegram = Notification(
-                signal_id=signal.id,
-                channel="telegram",
-                title=title,
-                body=message,
-                priority="high",
-                dedupe_key=telegram_key,
-                status="pending",
-            )
-            db.add(telegram)
-            pending.append(telegram)
+    telegram_key = f"telegram:{signal.dedupe_key}"
+    telegram: Notification | None = (
+        db.query(Notification)
+        .filter(Notification.dedupe_key == telegram_key)
+        .first()
+    )
+    created_telegram = False
+    if telegram is None and notifier is not None:
+        telegram = Notification(
+            signal_id=signal.id,
+            channel="telegram",
+            title=title,
+            body=message,
+            priority="high",
+            dedupe_key=telegram_key,
+            status="pending",
+        )
+        db.add(telegram)
+        pending.append(telegram)
+        created_telegram = True
 
-    if not pending:
+    # A failed Telegram row is retried instead of being treated as delivered.
+    retry_telegram = (
+        notifier is not None
+        and telegram is not None
+        and not created_telegram
+        and telegram.status == "failed"
+    )
+
+    if not pending and not retry_telegram:
         return []
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        return []
+    if pending:
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return []
 
     if inapp is not None:
         inapp.status = "sent"
-    if telegram is not None:
+    if retry_telegram or created_telegram:
+        assert telegram is not None and notifier is not None
         try:
             notifier.send(message)
         except Exception:
@@ -405,9 +444,49 @@ def notify_signal(
         else:
             telegram.status = "sent"
     db.commit()
-    for notification in pending:
+    result = list(pending)
+    if retry_telegram and telegram is not None:
+        result.append(telegram)
+    for notification in result:
         db.refresh(notification)
-    return pending
+    return result
+
+
+@_with_lock(_NOTIFY_LOCK)
+def retry_pending_notifications(db, notifier=None) -> list[Notification]:
+    """Retry signal Telegram rows left ``pending``/``failed``.
+
+    Report notifications (``report:*``) are intentionally excluded: an old
+    report must never be re-sent by the cycle retry.
+    """
+    if notifier is None:
+        return []
+    if not get_alert_settings(db)["enabled"]:
+        return []
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.channel == "telegram",
+            Notification.status.in_(("pending", "failed")),
+            Notification.signal_id > 0,
+            ~Notification.dedupe_key.like("report:%"),
+        )
+        .order_by(Notification.created_at.asc(), Notification.id.asc())
+        .all()
+    )
+    retried: list[Notification] = []
+    for row in rows:
+        try:
+            notifier.send(row.body)
+        except Exception:
+            logger.warning("Telegram retry failed")
+            row.status = "failed"
+        else:
+            row.status = "sent"
+        retried.append(row)
+    if retried:
+        db.commit()
+    return retried
 
 
 def process_thesis(

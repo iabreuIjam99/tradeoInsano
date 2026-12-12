@@ -70,9 +70,10 @@ El token de sesión se guarda en el `localStorage` del navegador
 
 Con el backend arrancado, APScheduler programa el ciclo diario de lunes a
 viernes a las 18:15 en `America/Santo_Domingo`. El ciclo sincroniza la
-watchlist, analiza hasta tres símbolos y registra un evento `cycle.run` por
-símbolo; si no hay LLM configurado registra `cycle.skipped` sin fallar. El
-botón **Ejecutar ciclo ahora** del panel lanza el mismo ciclo manualmente.
+watchlist (hasta 50 símbolos), analiza hasta cinco símbolos **menos recientemente
+analizados** y registra un evento `cycle.run` por símbolo; si no hay LLM
+configurado registra `cycle.skipped` sin fallar. El botón **Ejecutar ciclo
+ahora** del panel lanza el mismo ciclo manualmente.
 
 Para arrancar el backend sin el scheduler (por ejemplo en tests o desarrollo):
 
@@ -80,6 +81,21 @@ Para arrancar el backend sin el scheduler (por ejemplo en tests o desarrollo):
 $env:TRADEO_ENABLE_SCHEDULER = "0"
 .\scripts\dev-backend.ps1
 ```
+
+## Proceso único y coordinación
+
+TradeoInsano está diseñado para **un solo proceso de backend**. Los locks que
+serializan cartera, señales, notificaciones y ciclos son intra-proceso: no
+coordinan dos instancias del backend ni el CLI con la API.
+
+- No ejecutes dos backends apuntando a la misma base de datos.
+- No lances el CLI de reportes (`python -m app.reports.cli`) y la API a la vez
+  si necesitas coordinación estricta; deja que el scheduler o la API generen el
+  reporte.
+- El **reset** de la cartera borra posiciones, snapshots de equity y reportes
+  (las señales y alertas se conservan). No hay deshacer.
+- Deuda diferida a F6/QA: coordinación multi-proceso, tests E2E de frontend,
+  CSP, logout con revocación y allowlist de URLs.
 
 ## Dependencias
 

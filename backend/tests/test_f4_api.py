@@ -374,16 +374,26 @@ def test_alerts_list_read_and_settings(client, db):
 
     settings = client.get("/api/alerts/settings", headers=headers)
     assert settings.status_code == 200
+    assert settings.json()["analysis_enabled"] is True
+    assert settings.json()["signals_enabled"] is True
     updated = client.put(
         "/api/alerts/settings",
         headers=headers,
-        json={"enabled": False, "max_per_day": 1, "cooldown_days": 7},
+        json={
+            "enabled": False,
+            "max_per_day": 1,
+            "cooldown_days": 7,
+            "analysis_enabled": False,
+            "signals_enabled": False,
+        },
     )
     assert updated.status_code == 200
     assert updated.json() == {
         "enabled": False,
         "max_per_day": 1,
         "cooldown_days": 7,
+        "analysis_enabled": False,
+        "signals_enabled": False,
     }
     assert client.put(
         "/api/alerts/settings",
