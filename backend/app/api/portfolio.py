@@ -7,6 +7,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.core.locks import LockBusy
 from app.models.paper import PaperPosition
 from app.portfolio.service import (
     get_account,
@@ -92,6 +93,11 @@ def reset(
 ) -> dict:
     try:
         account = reset_portfolio(db, body.initial_cash)
+    except LockBusy as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Otra operación de cartera está en curso",
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record_audit(

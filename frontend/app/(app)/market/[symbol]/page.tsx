@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { isSafeHttpUrl } from "@/lib/urls";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
@@ -19,7 +20,7 @@ interface ChartResponse {
 interface NewsItem {
   title: string;
   publisher: string | null;
-  link: string;
+  link: string | null;
   published_at: string | null;
 }
 
@@ -191,25 +192,32 @@ export default function InstrumentPage() {
               </p>
             ) : (
               <ul className="space-y-3">
-                {news.map((item) => (
-                  <li key={item.link} className="text-sm">
-                    <a
-                      href={item.link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-tradeo-text hover:text-tradeo-accent"
-                    >
-                      {item.title}
-                      <ExternalLink
-                        className="w-3 h-3 shrink-0"
-                        aria-hidden="true"
-                      />
-                    </a>
-                    <p className="text-xs text-tradeo-muted">
-                      {item.publisher ?? "—"} · {formatDate(item.published_at)}
-                    </p>
-                  </li>
-                ))}
+                {news.map((item, index) => {
+                  const safeLink = isSafeHttpUrl(item.link) ? item.link : null;
+                  return (
+                    <li key={`${item.title}-${index}`} className="text-sm">
+                      {safeLink ? (
+                        <a
+                          href={safeLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-tradeo-text hover:text-tradeo-accent"
+                        >
+                          {item.title}
+                          <ExternalLink
+                            className="w-3 h-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      ) : (
+                        <span className="text-tradeo-text">{item.title}</span>
+                      )}
+                      <p className="text-xs text-tradeo-muted">
+                        {item.publisher ?? "—"} · {formatDate(item.published_at)}
+                      </p>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>

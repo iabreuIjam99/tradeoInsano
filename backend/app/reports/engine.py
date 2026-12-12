@@ -12,7 +12,12 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.alerts.telegram import TelegramNotifier
-from app.core.timeutils import local_day_range_utc, today_local
+from app.core import locks
+from app.core.timeutils import (
+    local_day_range_utc,
+    previous_business_day,
+    today_local,
+)
 from app.models.bar import Bar
 from app.models.notification import Notification
 from app.models.paper import PaperPosition
@@ -134,17 +139,22 @@ def _body(summary: dict, spy_reason: str | None) -> str:
         f"Retorno: {ret_text} | "
         f"P&L bruto (sin comisiones): {_money(summary['pnl'])}",
     ]
+    if summary.get("provisional"):
+        reason = summary.get("provisional_reason") or "snapshots no exactos"
+        lines.append(f"Reporte provisional: {reason}")
+    alpha_reason = summary.get("alpha_reason")
+    alpha_suffix = f" ({alpha_reason})" if alpha_reason else ""
     if spy is None:
         lines.append(
             f"SPY: no disponible ({spy_reason or 'sin datos suficientes'})"
         )
+        lines.append(f"Alpha: no disponible{alpha_suffix}")
     else:
-        alpha_text = (
-            f"{alpha * 100:.2f}%" if alpha is not None else "—"
-        )
-        lines.append(
-            f"SPY: {spy * 100:.2f}% | Alpha: {alpha_text}"
-        )
+        lines.append(f"SPY: {spy * 100:.2f}%")
+        if alpha is not None:
+            lines.append(f"Alpha: {alpha * 100:.2f}%")
+        else:
+            lines.append(f"Alpha: no disponible{alpha_suffix}")
     win_text = f"{win * 100:.2f}%" if win is not None else "n/d"
     lines.append(
         f"Trades cerrados: {summary['closed_trades']} | "
@@ -282,8 +292,32 @@ def generate_report(
     send: bool = False,
     notifier=None,
 ) -> Report:
+    """Generate (or return) a report under the shared ``state``/``reports`` locks.
+
+    Raises :class:`LockBusy` when another process is already generating
+    reports; existing reports remain immutable and are returned unchanged.
+    """
     if kind not in _KINDS:
         raise ValueError("kind must be 'daily' or 'weekly'")
+    with locks.file_lock("state", timeout=0.0):
+        with locks.file_lock("reports", timeout=0.0):
+            return _generate_report_locked(
+                db,
+                kind,
+                as_of=as_of,
+                send=send,
+                notifier=notifier,
+            )
+
+
+def _generate_report_locked(
+    db,
+    kind: str,
+    *,
+    as_of: date | None,
+    send: bool,
+    notifier,
+) -> Report:
     end = as_of or today_local()
     start = end if kind == "daily" else end - timedelta(days=6)
 
@@ -298,9 +332,14 @@ def generate_report(
         existing._was_created = False
         return existing
 
-    end_snapshot = snapshot_equity(db, as_of=end)
+    expected_equity_start_date = previous_business_day(start)
+    expected_equity_end_date = end
+    # Read the nominal business-day snapshots, not calendar neighbours: a
+    # weekend snapshot must never shadow the Friday baseline of a Monday
+    # report (and vice versa).
+    end_snapshot = snapshot_equity(db, as_of=expected_equity_end_date)
     start_snapshot = snapshot_equity(
-        db, as_of=start - timedelta(days=1)
+        db, as_of=expected_equity_start_date
     )
     equity_start_date = (
         start_snapshot.date if start_snapshot is not None else None
@@ -345,11 +384,53 @@ def generate_report(
         if equity_end_date is not None
         else None
     )
-    alpha = (
-        return_pct - spy_return
-        if return_pct is not None and spy_return is not None
-        else None
+    provisional = (
+        equity_start_date != expected_equity_start_date
+        or equity_end_date != expected_equity_end_date
     )
+    provisional_reason = None
+    if provisional:
+        mismatches: list[str] = []
+        if equity_start_date != expected_equity_start_date:
+            actual_start = (
+                equity_start_date.isoformat()
+                if equity_start_date is not None
+                else "sin snapshot exacto"
+            )
+            mismatches.append(
+                f"inicio {actual_start} "
+                f"(esperado {expected_equity_start_date.isoformat()})"
+            )
+        if equity_end_date != expected_equity_end_date:
+            actual_end = (
+                equity_end_date.isoformat()
+                if equity_end_date is not None
+                else "sin snapshot exacto"
+            )
+            mismatches.append(
+                f"fin {actual_end} "
+                f"(esperado {expected_equity_end_date.isoformat()})"
+            )
+        provisional_reason = "snapshots no exactos: " + ", ".join(
+            mismatches
+        )
+
+    alpha_reason = None
+    if provisional:
+        # Never assert alpha against a period that is not the nominal one.
+        alpha = None
+        alpha_reason = provisional_reason
+    else:
+        alpha = (
+            return_pct - spy_return
+            if return_pct is not None and spy_return is not None
+            else None
+        )
+        if alpha is None:
+            if return_pct is None:
+                alpha_reason = "equity inicial no válida"
+            else:
+                alpha_reason = spy_reason or "sin datos de SPY"
 
     closed = (
         db.query(PaperPosition)
@@ -394,6 +475,12 @@ def generate_report(
             if equity_end_date is not None
             else None
         ),
+        "expected_equity_start_date": (
+            expected_equity_start_date.isoformat()
+        ),
+        "expected_equity_end_date": expected_equity_end_date.isoformat(),
+        "provisional": provisional,
+        "provisional_reason": provisional_reason,
         "spy_as_of": spy_as_of,
         "spy_reason": spy_reason,
         "return_pct": return_pct,
@@ -401,6 +488,7 @@ def generate_report(
         "gross": True,
         "spy_return_pct": spy_return,
         "alpha_pct": alpha,
+        "alpha_reason": alpha_reason,
         "realized_pnl": realized,
         "closed_trades": len(closed),
         "win_rate": win_rate,

@@ -12,7 +12,7 @@ out/
 *.tsbuildinfo
 
 # Runtime data and secrets
-data/
+/data/
 keys/
 .env
 .env.local

@@ -4,16 +4,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func
 
 from app.analysis.context import build_context
 from app.analysis.gate import evaluate_thesis
 from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
+from app.llm.usage import get_analysis_settings
 from app.models.backtest import BacktestRun
 from app.models.thesis import Thesis
+from app.vision.service import vision_evidence
+
+logger = logging.getLogger(__name__)
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 _STANCES = {"bullish", "bearish", "neutral"}
@@ -46,6 +53,7 @@ class ThesisResult:
     stale: bool | None
     backtest: dict | None
     context_hash: str
+    cached: bool = False
 
 
 def parse_json_response(text: str) -> dict:
@@ -172,19 +180,28 @@ def _parse_or_error(content: object) -> dict:
         raise AnalysisError("Invalid LLM response") from exc
 
 
-def _synthesis_user(context: dict, agents: dict) -> str:
+def _synthesis_user(
+    context: dict, agents: dict, chart_analysis: str | None = None
+) -> str:
     context_json = json.dumps(
         context, ensure_ascii=False, sort_keys=True, default=str
     )
     agents_json = json.dumps(
         agents, ensure_ascii=False, sort_keys=True, default=str
     )
-    return (
+    parts = [
         f"Símbolo: {context.get('symbol', '')}\n"
         f"Contexto:\n{context_json}\n"
-        f"Informes de agentes:\n{agents_json}\n\n"
-        "Devuelve la tesis operativa en el JSON indicado."
-    )
+        f"Informes de agentes:\n{agents_json}\n"
+    ]
+    if chart_analysis:
+        parts.append(
+            "Observación de visión del gráfico (evidencia opcional; no "
+            f"sustituye al backtest ni a los datos numéricos):\n"
+            f"{chart_analysis}\n"
+        )
+    parts.append("Devuelve la tesis operativa en el JSON indicado.")
+    return "\n".join(parts)
 
 
 def _build_evidence(context: dict, agents: dict) -> list[dict]:
@@ -331,12 +348,104 @@ def _load_backtest(
     return row, snapshot, folds
 
 
+def _find_cached_thesis(
+    db, symbol: str, context_hash: str, cache_days: int
+) -> Thesis | None:
+    """Return the newest thesis for the same symbol/context inside the window."""
+    if cache_days <= 0:
+        return None
+    cutoff = datetime.now(UTC) - timedelta(days=cache_days)
+    return (
+        db.query(Thesis)
+        .filter(
+            func.upper(Thesis.symbol) == symbol,
+            Thesis.context_hash == context_hash,
+            Thesis.created_at >= cutoff,
+        )
+        .order_by(Thesis.created_at.desc(), Thesis.id.desc())
+        .first()
+    )
+
+
+def _has_chart_vision(row: Thesis) -> bool:
+    return any(
+        isinstance(item, dict) and item.get("kind") == "chart_vision"
+        for item in _json_list(row.evidence_json)
+    )
+
+
+def _result_from_row(
+    row: Thesis,
+    *,
+    usage: dict | None = None,
+    cached: bool = False,
+) -> ThesisResult:
+    """Rebuild a ThesisResult from a persisted row without any provider call."""
+    if usage is None:
+        usage = {key: 0 for key in _USAGE_KEYS}
+        _accumulate_usage(usage, _json_obj(row.usage_json))
+    backtest = (
+        _json_obj(row.backtest_metrics_json)
+        if row.backtest_metrics_json
+        else None
+    )
+    return ThesisResult(
+        thesis={
+            "action": row.action,
+            "confidence": float(row.confidence),
+            "entry": float(row.entry),
+            "stop": float(row.stop),
+            "target": float(row.target),
+            "horizon_days": int(row.horizon_days),
+            "thesis": row.thesis_text,
+            "risks": [
+                item
+                for item in _json_list(row.risks_json)
+                if isinstance(item, str)
+            ],
+        },
+        evidence=[
+            item
+            for item in _json_list(row.evidence_json)
+            if isinstance(item, dict)
+        ],
+        gate_status=row.gate_status,
+        gate_reasons=[
+            item
+            for item in _json_list(row.gate_reasons_json)
+            if isinstance(item, str)
+        ],
+        agent_outputs=_json_obj(row.agent_outputs_json),
+        usage=usage,
+        model=row.model or "",
+        thesis_id=row.id,
+        created_at=row.created_at,
+        as_of=row.as_of,
+        stale=row.stale,
+        backtest=backtest,
+        context_hash=row.context_hash or "",
+        cached=cached,
+    )
+
+
 def run_analysis(
-    db, symbol: str, llm, backtest_run_id: int | None = None
+    db,
+    symbol: str,
+    llm,
+    backtest_run_id: int | None = None,
+    *,
+    vision=None,
+    vision_required: bool = False,
 ) -> ThesisResult:
     """Run two role calls plus synthesis, gate, persist and return the thesis."""
+    # Never require what is absent: the caller only sets this flag when a
+    # vision callable (a configured VisionSession) is actually supplied.
+    if vision is None:
+        vision_required = False
+
     context = build_context(db, symbol)
     normalized = str(context["symbol"])
+    context_hash = _context_hash(context)
     backtest_row, backtest_snapshot, folds = _load_backtest(
         db, normalized, backtest_run_id
     )
@@ -345,6 +454,24 @@ def run_analysis(
         if backtest_snapshot is None
         else {**backtest_snapshot, "folds": folds}
     )
+
+    # Analysis cache: reuse a stored thesis for the same context without any
+    # LLM or vision call. An explicit backtest always wins, and a required
+    # vision gate only accepts rows that already carry chart_vision evidence.
+    cache_days = get_analysis_settings(db)["cache_days"]
+    cached_row = (
+        None
+        if backtest_run_id is not None
+        else _find_cached_thesis(db, normalized, context_hash, cache_days)
+    )
+    if cached_row is not None and (
+        not vision_required or _has_chart_vision(cached_row)
+    ):
+        return _result_from_row(
+            cached_row,
+            usage={key: 0 for key in _USAGE_KEYS},
+            cached=True,
+        )
 
     usage = {key: 0 for key in _USAGE_KEYS}
     model = ""
@@ -366,9 +493,35 @@ def run_analysis(
         data = _parse_or_error(result.content)
         agent_outputs[role] = _validate_role(data)
 
+    vision_result: dict | None = None
+    if vision is not None:
+        try:
+            vision_result = vision(db, normalized)
+        except Exception as exc:  # noqa: BLE001 - vision must never abort
+            logger.warning(
+                "Vision observation failed for %s: %s",
+                normalized,
+                type(exc).__name__,
+            )
+            vision_result = None
+
+    chart_analysis: str | None = None
+    if isinstance(vision_result, dict) and vision_result.get("status") in (
+        "ok",
+        "cached",
+    ):
+        summary = vision_result.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            chart_analysis = summary.strip()
+
     messages = [
         {"role": "system", "content": _SYNTHESIS_SYSTEM},
-        {"role": "user", "content": _synthesis_user(context, agent_outputs)},
+        {
+            "role": "user",
+            "content": _synthesis_user(
+                context, agent_outputs, chart_analysis
+            ),
+        },
     ]
     result = _chat(llm, messages)
     _accumulate_usage(usage, result.usage)
@@ -378,14 +531,25 @@ def run_analysis(
     thesis = _validate_thesis(data)
 
     evidence = _build_evidence(context, agent_outputs)
+    if isinstance(vision_result, dict):
+        item = vision_evidence(vision_result, normalized)
+        if item is not None:
+            seen = {
+                (entry.get("kind"), entry.get("ref"))
+                for entry in evidence
+                if isinstance(entry, dict)
+            }
+            if (item["kind"], item["ref"]) not in seen:
+                evidence.append(item)
+
     gate_status, gate_reasons = evaluate_thesis(
         thesis,
         evidence,
         context=context,
         agents=agent_outputs,
         backtest=gate_backtest,
+        vision_required=vision_required,
     )
-    context_hash = _context_hash(context)
 
     row = Thesis(
         symbol=normalized,
@@ -433,4 +597,7 @@ def run_analysis(
         stale=row.stale,
         backtest=backtest_snapshot,
         context_hash=context_hash,
+        # ``cached`` means the analysis reused a stored thesis by
+        # context_hash (Task 11); a vision cache hit is not that. Leave the
+        # default False until the analysis-cache path sets it.
     )

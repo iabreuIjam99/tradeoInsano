@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import { Field } from "@/components/field";
-import { RefreshCw, AlertCircle, CheckCircle, Trash2 } from "lucide-react";
+import { RefreshCw, AlertCircle, CheckCircle, Trash2, Eye } from "lucide-react";
 
 interface LlmSettings {
   provider: string | null;
@@ -21,6 +21,20 @@ interface TelegramSettings {
   token_set: boolean;
   configured: boolean;
 }
+interface VisionSettings {
+  enabled: boolean;
+  provider: string | null;
+  base_url: string | null;
+  model: string | null;
+  max_images_per_cycle: number;
+  timeout_seconds: number;
+  supports_images: boolean;
+  gate_required: boolean;
+  cache_days: number;
+  api_key_masked: string;
+  api_key_set: boolean;
+  configured: boolean;
+}
 
 interface LlmForm {
   provider: string;
@@ -31,6 +45,18 @@ interface LlmForm {
 interface TelegramForm {
   token: string;
   chat_id: string;
+}
+interface VisionForm {
+  enabled: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key: string;
+  supports_images: boolean;
+  gate_required: boolean;
+  max_images_per_cycle: string;
+  timeout_seconds: string;
+  cache_days: string;
 }
 
 type CardState = "idle" | "saving" | "saved" | "error";
@@ -66,6 +92,7 @@ const PROVIDERS: ProviderPreset[] = [
 export default function SettingsPage() {
   const [llm, setLlm] = useState<LlmSettings | null>(null);
   const [telegram, setTelegram] = useState<TelegramSettings | null>(null);
+  const [vision, setVision] = useState<VisionSettings | null>(null);
   const [llmForm, setLlmForm] = useState<LlmForm>({
     provider: "",
     base_url: "",
@@ -76,10 +103,24 @@ export default function SettingsPage() {
     token: "",
     chat_id: "",
   });
+  const [visionForm, setVisionForm] = useState<VisionForm>({
+    enabled: false,
+    provider: "",
+    base_url: "",
+    model: "",
+    api_key: "",
+    supports_images: true,
+    gate_required: false,
+    max_images_per_cycle: "3",
+    timeout_seconds: "60",
+    cache_days: "7",
+  });
   const [llmState, setLlmState] = useState<CardState>("idle");
   const [tgState, setTgState] = useState<CardState>("idle");
+  const [visionState, setVisionState] = useState<CardState>("idle");
   const [llmError, setLlmError] = useState("");
   const [tgError, setTgError] = useState("");
+  const [visionError, setVisionError] = useState("");
   const [testState, setTestState] = useState<CardState | null>(null);
   const [testDetail, setTestDetail] = useState("");
   const [models, setModels] = useState<string[]>([]);
@@ -108,12 +149,29 @@ export default function SettingsPage() {
     });
   }, []);
 
+  const loadVision = useCallback(async () => {
+    const visionData = await api<VisionSettings>("/api/settings/vision");
+    setVision(visionData);
+    setVisionForm({
+      enabled: visionData.enabled,
+      provider: visionData.provider ?? "",
+      base_url: visionData.base_url ?? "",
+      model: visionData.model ?? "",
+      api_key: "",
+      supports_images: visionData.supports_images,
+      gate_required: visionData.gate_required,
+      max_images_per_cycle: String(visionData.max_images_per_cycle),
+      timeout_seconds: String(visionData.timeout_seconds),
+      cache_days: String(visionData.cache_days),
+    });
+  }, []);
+
   useEffect(() => {
     let ignore = false;
 
     const run = async () => {
       try {
-        await Promise.all([loadLlm(), loadTelegram()]);
+        await Promise.all([loadLlm(), loadTelegram(), loadVision()]);
       } catch (err) {
         if (!ignore) {
           setLlmState("error");
@@ -126,7 +184,7 @@ export default function SettingsPage() {
     return () => {
       ignore = true;
     };
-  }, [loadLlm, loadTelegram]);
+  }, [loadLlm, loadTelegram, loadVision]);
 
   const buildLlmBody = (form: LlmForm): Record<string, string> => {
     // Send every non-secret field, including empty strings, so the user can
@@ -146,6 +204,35 @@ export default function SettingsPage() {
       chat_id: form.chat_id.trim(),
     };
     if (form.token.trim() !== "") body.token = form.token.trim();
+    return body;
+  };
+
+  const toInt = (value: string, fallback: number): number => {
+    const parsed = Number.parseInt(value.trim(), 10);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+
+  const buildVisionBody = (form: VisionForm): Record<string, unknown> => {
+    // Non-secret fields are always sent (empty strings clear them); the API
+    // key only travels when the user types a new value.
+    const body: Record<string, unknown> = {
+      enabled: form.enabled,
+      provider: form.provider.trim(),
+      base_url: form.base_url.trim(),
+      model: form.model.trim(),
+      supports_images: form.supports_images,
+      gate_required: form.gate_required,
+      max_images_per_cycle: toInt(
+        form.max_images_per_cycle,
+        vision?.max_images_per_cycle ?? 3,
+      ),
+      timeout_seconds: toInt(
+        form.timeout_seconds,
+        vision?.timeout_seconds ?? 60,
+      ),
+      cache_days: toInt(form.cache_days, vision?.cache_days ?? 7),
+    };
+    if (form.api_key.trim() !== "") body.api_key = form.api_key.trim();
     return body;
   };
 
@@ -236,6 +323,56 @@ export default function SettingsPage() {
     } catch (err) {
       setTgState("error");
       setTgError(err instanceof Error ? err.message : "Error al quitar el token");
+    }
+  };
+
+  const handleVisionSave = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    if (!vision) return;
+    setVisionState("saving");
+    setVisionError("");
+    try {
+      await api<unknown>("/api/settings/vision", {
+        method: "PUT",
+        body: JSON.stringify(buildVisionBody(visionForm)),
+      });
+      setVisionState("saved");
+      // Refrescar solo Visión en su propio try/catch.
+      try {
+        await loadVision();
+      } catch {
+        // El guardado sí ocurrió; solo falló la recarga de estado.
+      }
+    } catch (err) {
+      setVisionState("error");
+      setVisionError(
+        err instanceof Error ? err.message : "Error al guardar",
+      );
+    }
+  };
+
+  const handleVisionClearKey = async () => {
+    setVisionState("saving");
+    setVisionError("");
+    try {
+      await api<unknown>("/api/settings/vision", {
+        method: "PUT",
+        body: JSON.stringify({ clear_api_key: true }),
+      });
+      setVisionForm((prev) => ({ ...prev, api_key: "" }));
+      setVisionState("saved");
+      try {
+        await loadVision();
+      } catch {
+        // El borrado sí ocurrió; solo falló la recarga de estado.
+      }
+    } catch (err) {
+      setVisionState("error");
+      setVisionError(
+        err instanceof Error ? err.message : "Error al quitar la API key",
+      );
     }
   };
 
@@ -596,12 +733,204 @@ export default function SettingsPage() {
         </Card>
       </form>
 
+      {/* Visión de gráficos */}
+      <form onSubmit={handleVisionSave} className="space-y-4">
+        <Card className="p-5">
+          <div className="flex items-start gap-2 mb-4">
+            <div className="rounded-lg p-1.5 bg-tradeo-accent/10">
+              <Eye className="w-4 h-4 text-tradeo-accent" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-tradeo-text">
+                Visión de gráficos
+              </h2>
+              <p className="text-xs text-tradeo-muted">
+                Opcional. Si no hay un modelo configurado, el ciclo diario
+                continúa sin visión y no se exige evidencia visual.
+              </p>
+            </div>
+          </div>
+          {!vision && (
+            <p className="mb-3 text-sm text-amber-400" role="status">
+              No se pudo cargar la configuración actual. Recarga la página antes
+              de guardar.
+            </p>
+          )}
+          <label className="flex items-center gap-2 text-sm text-tradeo-text">
+            <input
+              type="checkbox"
+              checked={visionForm.enabled}
+              onChange={(event) =>
+                setVisionForm((prev) => ({
+                  ...prev,
+                  enabled: event.currentTarget.checked,
+                }))
+              }
+              className="h-4 w-4 rounded border-tradeo-border bg-tradeo-bg accent-tradeo-accent"
+            />
+            Activar visión de gráficos
+          </label>
+          <Field
+            id="vision-provider"
+            name="vision_provider"
+            label="Proveedor"
+            value={visionForm.provider}
+            onChange={(value) =>
+              setVisionForm((prev) => ({ ...prev, provider: value }))
+            }
+            placeholder="openai, ollama u otro compatible"
+            helper="Texto libre: se usa como etiqueta del proveedor."
+          />
+          <Field
+            id="vision-base-url"
+            name="vision_base_url"
+            label="URL base"
+            value={visionForm.base_url}
+            onChange={(value) =>
+              setVisionForm((prev) => ({ ...prev, base_url: value }))
+            }
+            placeholder="https://api.example.com/v1"
+            helper="Déjala vacía y guarda para borrarla."
+          />
+          <Field
+            id="vision-model"
+            name="vision_model"
+            label="Modelo"
+            value={visionForm.model}
+            onChange={(value) =>
+              setVisionForm((prev) => ({ ...prev, model: value }))
+            }
+            placeholder="ej. gpt-4o-mini"
+            helper="Modelo con capacidad de imagen. Sin modelo no hay visión."
+          />
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <Field
+                id="vision-api-key"
+                name="vision_api_key"
+                label="API key"
+                type="password"
+                value={visionForm.api_key}
+                onChange={(value) =>
+                  setVisionForm((prev) => ({ ...prev, api_key: value }))
+                }
+                secret
+                placeholder={vision?.api_key_masked ?? ""}
+                helper={
+                  vision?.api_key_set
+                    ? `${vision.api_key_masked} (actual)`
+                    : "Sin configurar (Ollama no necesita key)."
+                }
+              />
+            </div>
+            {vision?.api_key_set && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={handleVisionClearKey}
+                disabled={visionState === "saving"}
+                className="flex items-center gap-1 mb-6"
+              >
+                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                Quitar
+              </Button>
+            )}
+          </div>
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 text-sm text-tradeo-text">
+              <input
+                type="checkbox"
+                checked={visionForm.supports_images}
+                onChange={(event) =>
+                  setVisionForm((prev) => ({
+                    ...prev,
+                    supports_images: event.currentTarget.checked,
+                  }))
+                }
+                className="h-4 w-4 rounded border-tradeo-border bg-tradeo-bg accent-tradeo-accent"
+              />
+              El modelo admite imágenes
+            </label>
+            <label className="flex items-center gap-2 text-sm text-tradeo-text">
+              <input
+                type="checkbox"
+                checked={visionForm.gate_required}
+                onChange={(event) =>
+                  setVisionForm((prev) => ({
+                    ...prev,
+                    gate_required: event.currentTarget.checked,
+                  }))
+                }
+                className="h-4 w-4 rounded border-tradeo-border bg-tradeo-bg accent-tradeo-accent"
+              />
+              Exigir visión del gráfico para aprobar compras
+            </label>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field
+              id="vision-max-images"
+              name="max_images_per_cycle"
+              label="Máx. imágenes/ciclo"
+              type="number"
+              value={visionForm.max_images_per_cycle}
+              onChange={(value) =>
+                setVisionForm((prev) => ({
+                  ...prev,
+                  max_images_per_cycle: value,
+                }))
+              }
+              helper="Entre 1 y 10 (por defecto 3)."
+            />
+            <Field
+              id="vision-timeout"
+              name="timeout_seconds"
+              label="Timeout (s)"
+              type="number"
+              value={visionForm.timeout_seconds}
+              onChange={(value) =>
+                setVisionForm((prev) => ({ ...prev, timeout_seconds: value }))
+              }
+              helper="Entre 5 y 180 (por defecto 60)."
+            />
+            <Field
+              id="vision-cache-days"
+              name="cache_days"
+              label="Días de caché"
+              type="number"
+              value={visionForm.cache_days}
+              onChange={(value) =>
+                setVisionForm((prev) => ({ ...prev, cache_days: value }))
+              }
+              helper="Entre 0 y 30 (0 desactiva)."
+            />
+          </div>
+          <Button type="submit" disabled={!vision || visionState === "saving"}>
+            {visionState === "saving" ? "Guardando..." : "Guardar"}
+          </Button>
+          {renderSavedOrError(
+            visionState,
+            "Configuración de visión guardada.",
+            visionError,
+          )}
+        </Card>
+      </form>
+
       <div className="rounded-lg border border-tradeo-border bg-tradeo-panel p-4 text-sm text-tradeo-muted">
         <p className="font-medium text-tradeo-text">Estado actual</p>
         <ul className="list-disc list-inside mt-1 space-y-1">
           <li>LLM: {llm ? (llm.configured ? "configurado" : "no configurado") : "—"}</li>
           <li>
             Telegram: {telegram ? (telegram.configured ? "configurado" : "no configurado") : "—"}
+          </li>
+          <li>
+            Visión de gráficos:{" "}
+            {vision
+              ? vision.configured
+                ? "configurada"
+                : vision.enabled
+                  ? "incompleta"
+                  : "desactivada"
+              : "—"}
           </li>
         </ul>
       </div>

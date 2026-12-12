@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { getToken } from "@/lib/auth";
 import { NAV_ITEMS, Sidebar } from "@/components/sidebar";
+import { LogoutButton } from "@/components/logout-button";
 import { Menu, X } from "lucide-react";
 
 export default function AppLayout({
@@ -89,7 +90,7 @@ export default function AppLayout({
             aria-label="Menú móvil"
             role="dialog"
             aria-modal="true"
-            className="w-64 bg-tradeo-panel border-l border-tradeo-border flex flex-col outline-none"
+            className="flex h-full w-64 flex-col bg-tradeo-panel border-l border-tradeo-border outline-none"
           >
             <div className="flex items-center justify-between border-b border-tradeo-border px-4 py-3">
               <span className="font-semibold text-tradeo-text">Menú</span>
@@ -101,7 +102,7 @@ export default function AppLayout({
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-4 space-y-1">
+            <nav className="min-h-0 flex-1 overflow-y-auto px-4 space-y-1">
               {NAV_ITEMS.filter((item) => item.href).map((item) => {
                 const href = item.href as string;
                 const active =
@@ -123,6 +124,10 @@ export default function AppLayout({
                 );
               })}
             </nav>
+            {/* Keep logout reachable on mobile, below the navigation. */}
+            <div className="shrink-0 border-t border-tradeo-border p-3">
+              <LogoutButton compact />
+            </div>
           </aside>
         </div>
       )}

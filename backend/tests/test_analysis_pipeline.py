@@ -734,3 +734,80 @@ def test_pipeline_missing_explicit_backtest_raises(client, db_session):
         run_analysis(db_session, "AAPL", fake, backtest_run_id=9999)
 
     assert db_session.query(Thesis).count() == 0
+
+
+def test_cache_bypassed_for_explicit_backtest(client, db_session):
+    seed_market(db_session)
+    first_bt = seed_backtest(db_session)
+    second_bt = seed_backtest(db_session)
+    fake = FakeLLM(
+        [
+            json_text(TECHNICAL),
+            json_text(NEWS),
+            json_text(SYNTHESIS),
+            json_text(TECHNICAL),
+            json_text(NEWS),
+            json_text(SYNTHESIS),
+        ]
+    )
+
+    first = run_analysis(
+        db_session, "AAPL", fake, backtest_run_id=first_bt.id
+    )
+    second = run_analysis(
+        db_session, "AAPL", fake, backtest_run_id=second_bt.id
+    )
+
+    assert first.cached is False
+    assert second.cached is False
+    assert len(fake.calls) == 6
+    assert (
+        db_session.get(Thesis, first.thesis_id).backtest_run_id
+        == first_bt.id
+    )
+    assert (
+        db_session.get(Thesis, second.thesis_id).backtest_run_id
+        == second_bt.id
+    )
+    assert db_session.query(Thesis).count() == 2
+
+
+def test_cache_bypassed_when_vision_is_required(client, db_session):
+    seed_market(db_session)
+    fake = FakeLLM(
+        [
+            json_text(TECHNICAL),
+            json_text(NEWS),
+            json_text(SYNTHESIS),
+            json_text(TECHNICAL),
+            json_text(NEWS),
+            json_text(SYNTHESIS),
+        ]
+    )
+    first = run_analysis(db_session, "AAPL", fake)
+    assert first.cached is False
+
+    def vision(db, symbol: str) -> dict:
+        return {
+            "status": "ok",
+            "symbol": symbol,
+            "as_of": date.today().isoformat(),
+            "image_hash": "b" * 64,
+            "model": "fake-vision",
+            "summary": "Canal alcista con soporte en la EMA20.",
+        }
+
+    second = run_analysis(
+        db_session,
+        "AAPL",
+        fake,
+        vision=vision,
+        vision_required=True,
+    )
+
+    assert second.cached is False
+    assert len(fake.calls) == 6
+    assert any(
+        item["kind"] == "chart_vision" for item in second.evidence
+    )
+    assert db_session.query(Thesis).count() == 2

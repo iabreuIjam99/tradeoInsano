@@ -11,9 +11,11 @@ from app.models.audit import AuditEvent
 from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
+from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
 from app.services.scheduler import _analysis_symbols, run_daily_cycle
+from app.vision.service import VisionSession
 
 TECHNICAL = {
     "stance": "bullish",
@@ -145,6 +147,50 @@ class CycleFakeLLM:
         )
 
 
+VISION_PAYLOAD = {
+    "summary": "Canal alcista con soporte en la EMA20.",
+    "observations": ["EMA20 > EMA50", "Volumen creciente"],
+    "risks": ["RSI cerca de sobrecompra"],
+    "confidence": 0.72,
+}
+
+VISION_SETTINGS = {
+    "enabled": True,
+    "provider": "openai",
+    "base_url": "https://api.example.com/v1",
+    "model": "vision-x",
+    "api_key": "sk-canary",
+    "supports_images": True,
+    "max_images_per_cycle": 2,
+    "timeout_seconds": 60,
+    "gate_required": False,
+    "cache_days": 7,
+}
+
+
+class CycleFakeVisionClient:
+    """Deterministic vision client for the daily cycle."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.closed = False
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        self.calls += 1
+        return LLMResult(
+            content=json.dumps(VISION_PAYLOAD),
+            model="fake-vision",
+            usage={
+                "prompt_tokens": 20,
+                "completion_tokens": 8,
+                "total_tokens": 28,
+            },
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def test_cycle_analyzes_three_and_isolates_one_failure(
     client, db_session, monkeypatch
 ):
@@ -272,3 +318,241 @@ def test_cycle_skips_analysis_when_disabled(client, db_session, monkeypatch):
     )
     detail = json.loads(skipped[-1].detail_json)
     assert detail["reason"] == "analysis_disabled"
+
+
+def test_cycle_without_vision_does_not_fail(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+
+    summary = run_daily_cycle(db_session, llm=CycleFakeLLM())
+
+    assert summary["status"] == "completed"
+    assert summary["vision"]["configured"] is False
+    assert summary["vision"]["skipped"] >= 1
+    assert summary["vision"]["reason"] == "not_configured"
+    assert (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.skipped")
+        .count()
+        == 1
+    )
+
+
+def test_cycle_without_vision_keeps_cycle_run_shape(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+
+    run_daily_cycle(db_session, llm=CycleFakeLLM())
+
+    audits = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.run")
+        .all()
+    )
+    assert len(audits) == 1
+    assert set(json.loads(audits[0].detail_json)) == {
+        "symbol",
+        "thesis_id",
+        "gate_status",
+        "signal_id",
+        "position_id",
+        "error",
+    }
+    assert not any(
+        item["kind"] == "chart_vision"
+        for item in json.loads(
+            db_session.query(Thesis).one().evidence_json
+        )
+    )
+
+
+def test_cycle_uses_fake_vision_and_respects_cap(
+    client, db_session, monkeypatch
+):
+    for symbol in ("AAPL", "MSFT", "NVDA"):
+        seed_symbol(db_session, symbol)
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeVisionClient()
+    session = VisionSession(
+        db_session, client=fake, settings=VISION_SETTINGS
+    )
+
+    try:
+        summary = run_daily_cycle(
+            db_session, llm=CycleFakeLLM(), vision=session
+        )
+    finally:
+        session.close()
+
+    assert summary["status"] == "completed"
+    assert summary["vision"]["configured"] is True
+    assert summary["vision"]["images"] == 2
+    assert summary["vision"]["skipped"] == 1
+    assert summary["vision"]["failed"] == 0
+    assert summary["vision"]["reason"] is None
+    assert fake.calls == 2
+    # An injected client is never closed by the cycle.
+    assert fake.closed is False
+
+    observed = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 2
+    assert {
+        json.loads(row.detail_json)["symbol"] for row in observed
+    } == {"AAPL", "MSFT"}
+    assert (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.skipped")
+        .count()
+        == 0
+    )
+    assert (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.run")
+        .count()
+        == 3
+    )
+    chart_counts = sorted(
+        sum(
+            1
+            for item in json.loads(row.evidence_json)
+            if item["kind"] == "chart_vision"
+        )
+        for row in db_session.query(Thesis).all()
+    )
+    assert chart_counts == [0, 1, 1]
+
+
+class LeakyCycleVisionClient(CycleFakeVisionClient):
+    """Provider that echoes the API key as the model name."""
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        return LLMResult(
+            content=json.dumps(VISION_PAYLOAD),
+            model="sk-canary",
+            usage={},
+        )
+
+
+def test_cycle_redacts_provider_model(client, db_session, monkeypatch):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    session = VisionSession(
+        db_session,
+        client=LeakyCycleVisionClient(),
+        settings={**VISION_SETTINGS, "max_images_per_cycle": 1},
+    )
+
+    try:
+        run_daily_cycle(db_session, llm=CycleFakeLLM(), vision=session)
+    finally:
+        session.close()
+
+    observed = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 1
+    detail = json.loads(observed[0].detail_json)
+    assert detail["model"] == "***"
+    assert "sk-canary" not in observed[0].detail_json
+    thesis = db_session.query(Thesis).one()
+    assert "sk-canary" not in thesis.evidence_json
+    chart = [
+        item
+        for item in json.loads(thesis.evidence_json)
+        if item["kind"] == "chart_vision"
+    ]
+    assert chart and chart[0]["model"] == "***"
+
+
+def test_cached_thesis_is_not_processed_again(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeLLM()
+
+    first = run_daily_cycle(db_session, llm=fake)
+
+    assert first["cached"] == 0
+    signals_before = db_session.query(Signal).count()
+    theses_before = db_session.query(Thesis).count()
+
+    second = run_daily_cycle(db_session, llm=fake)
+
+    assert second["status"] == "completed"
+    assert second["cached"] == 1
+    assert second["analyzed"] == 1
+    assert len(fake.calls) == 3
+    assert db_session.query(Thesis).count() == theses_before
+    assert db_session.query(Signal).count() == signals_before
+
+    latest = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.run")
+        .order_by(AuditEvent.id.desc())
+        .first()
+    )
+    detail = json.loads(latest.detail_json)
+    assert set(detail) == {
+        "symbol",
+        "thesis_id",
+        "gate_status",
+        "signal_id",
+        "position_id",
+        "error",
+    }
+    assert detail["signal_id"] is None
+    assert detail["position_id"] is None
+
+
+def test_cycle_matches_mixed_case_watchlist_symbol(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    db_session.add(WatchlistItem(symbol="aapl"))
+    db_session.commit()
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeVisionClient()
+    session = VisionSession(
+        db_session,
+        client=fake,
+        settings={**VISION_SETTINGS, "max_images_per_cycle": 5},
+    )
+
+    try:
+        run_daily_cycle(db_session, llm=CycleFakeLLM(), vision=session)
+    finally:
+        session.close()
+
+    # run_analysis normalizes both rows to AAPL; the audit lookup must too.
+    observed = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 2
+    assert all(
+        json.loads(row.detail_json)["symbol"] == "AAPL" for row in observed
+    )

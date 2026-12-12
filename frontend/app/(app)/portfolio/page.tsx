@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import { Field } from "@/components/field";
+import RealPanel from "./real-panel";
 import {
   Building,
   CircleDollarSign,
@@ -55,6 +56,8 @@ interface PortfolioSnapshot {
 }
 
 type LoadStatus = "loading" | "ready" | "error";
+
+type PortfolioTab = "paper" | "real";
 
 interface UiError {
   message: string;
@@ -280,6 +283,10 @@ function StatusBadge({ status }: { status: string }) {
 /* ------------------------------------------------------------------ */
 
 export default function PortfolioPage() {
+  const [tab, setTab] = useState<PortfolioTab>("paper");
+  const paperTabRef = useRef<HTMLButtonElement | null>(null);
+  const realTabRef = useRef<HTMLButtonElement | null>(null);
+
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [loadError, setLoadError] = useState<UiError | null>(null);
@@ -396,312 +403,385 @@ export default function PortfolioPage() {
 
   const positions = snapshot?.positions ?? [];
 
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next: PortfolioTab = tab === "paper" ? "real" : "paper";
+    setTab(next);
+    const target = next === "paper" ? paperTabRef.current : realTabRef.current;
+    target?.focus();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold text-tradeo-text">
-              Portafolio
-            </h1>
-            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold tracking-wide text-amber-400">
-              SIMULADO
-            </span>
-          </div>
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold text-tradeo-text">Portafolio</h1>
           <p className="text-tradeo-muted">
-            Cartera de papel: no hay dinero real ni órdenes en el mercado.
+            Dos vistas separadas: la cartera simulada y tu registro real de
+            solo lectura.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => void loadPortfolio()}
-          disabled={status === "loading" || resetting}
+        <div
+          role="tablist"
+          aria-label="Tipo de cartera"
+          className="inline-flex rounded-lg border border-tradeo-border bg-tradeo-panel p-1"
         >
-          <RefreshCw className="w-4 h-4 mr-1" aria-hidden="true" />
-          Actualizar
-        </Button>
+          <button
+            type="button"
+            role="tab"
+            id="portfolio-tab-paper"
+            aria-selected={tab === "paper"}
+            aria-controls="portfolio-panel-paper"
+            tabIndex={tab === "paper" ? 0 : -1}
+            onClick={() => setTab("paper")}
+            onKeyDown={handleTabKeyDown}
+            ref={paperTabRef}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent ${
+              tab === "paper"
+                ? "bg-tradeo-accent text-white"
+                : "text-tradeo-muted hover:text-tradeo-text"
+            }`}
+          >
+            Paper (simulada)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="portfolio-tab-real"
+            aria-selected={tab === "real"}
+            aria-controls="portfolio-panel-real"
+            tabIndex={tab === "real" ? 0 : -1}
+            onClick={() => setTab("real")}
+            onKeyDown={handleTabKeyDown}
+            ref={realTabRef}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent ${
+              tab === "real"
+                ? "bg-tradeo-accent text-white"
+                : "text-tradeo-muted hover:text-tradeo-text"
+            }`}
+          >
+            Real (solo lectura)
+          </button>
+        </div>
       </div>
 
-      {status === "loading" ? (
-        <p className="text-sm text-tradeo-muted" role="status">
-          Cargando cartera...
-        </p>
-      ) : status === "error" ? (
-        <Card className="p-5">
-          <div className="space-y-3" role="alert">
-            <p className="text-sm text-red-400">
-              No se pudo cargar la cartera:{" "}
-              {loadError?.message ?? "Error desconocido."}
-            </p>
-            {loadError?.detail && (
-              <details>
-                <summary className="cursor-pointer text-xs text-red-300/80">
-                  Detalle técnico
-                </summary>
-                <p className="mt-1 break-all font-mono text-xs text-red-300/80">
-                  {loadError.detail}
-                </p>
-              </details>
-            )}
+      {tab === "paper" ? (
+        <div
+          role="tabpanel"
+          id="portfolio-panel-paper"
+          aria-labelledby="portfolio-tab-paper"
+          className="space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold tracking-wide text-amber-400">
+                SIMULADO
+              </span>
+              <p className="text-sm text-tradeo-muted">
+                Cartera de papel: no hay dinero real ni órdenes en el mercado.
+              </p>
+            </div>
             <Button
               type="button"
               variant="ghost"
               onClick={() => void loadPortfolio()}
+              disabled={status === "loading" || resetting}
             >
-              Reintentar
+              <RefreshCw className="w-4 h-4 mr-1" aria-hidden="true" />
+              Actualizar
             </Button>
           </div>
-        </Card>
-      ) : snapshot ? (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <StatCard
-              label="Efectivo"
-              value={fmtMoney(snapshot.account.cash)}
-              hint={`Inicial ${fmtMoney(snapshot.account.initial_cash)}`}
-              icon={<Wallet className="w-4 h-4" aria-hidden="true" />}
-            />
-            <StatCard
-              label="Equity"
-              value={fmtMoney(snapshot.equity)}
-              icon={<Building className="w-4 h-4" aria-hidden="true" />}
-            />
-            <StatCard
-              label="P&L total"
-              value={`${fmtMoney(snapshot.pnl_total)} (${fmtPct(
-                snapshot.return_pct,
-              )})`}
-              tone={toneClass(snapshot.pnl_total)}
-              icon={
-                snapshot.pnl_total >= 0 ? (
-                  <TrendingUp className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <TrendingDown className="w-4 h-4" aria-hidden="true" />
-                )
-              }
-            />
-            <StatCard
-              label="Realizado"
-              value={fmtMoney(snapshot.realized_pnl)}
-              tone={toneClass(snapshot.realized_pnl)}
-              icon={<CircleDollarSign className="w-4 h-4" aria-hidden="true" />}
-            />
-            <StatCard
-              label="No realizado"
-              value={fmtMoney(snapshot.unrealized_pnl)}
-              tone={toneClass(snapshot.unrealized_pnl)}
-              icon={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
-            />
-          </div>
 
-          <Card className="p-0 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tradeo-border px-5 py-3">
-              <h2 className="font-semibold text-tradeo-text">
-                Posiciones abiertas
-              </h2>
-              <span className="text-xs text-tradeo-muted">
-                {positions.length} posici{positions.length === 1 ? "ón" : "ones"}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-sm">
-                <caption className="sr-only">
-                  Posiciones abiertas de la cartera simulada
-                </caption>
-                <thead className="bg-tradeo-bg text-tradeo-muted">
-                  <tr>
-                    <th scope="col" className="px-4 py-2 text-left font-medium">Símbolo</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Cantidad
-                    </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Entrada
-                    </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Actual
-                    </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Valor</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      P&L no realizado
-                    </th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">Stop</th>
-                    <th scope="col" className="px-4 py-2 text-right font-medium">
-                      Objetivo
-                    </th>
-                    <th scope="col" className="px-4 py-2 text-left font-medium">Tesis</th>
-                    <th scope="col" className="px-4 py-2 text-left font-medium">Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {positions.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={10}
-                        className="px-4 py-6 text-center text-sm text-tradeo-muted"
-                      >
-                        Sin posiciones abiertas.
-                      </td>
-                    </tr>
-                  ) : (
-                    positions.map((position) => (
-                      <tr
-                        key={position.symbol}
-                        className="border-t border-tradeo-border hover:bg-[#151519]"
-                      >
-                        <td className="px-4 py-2 font-medium text-tradeo-text">
-                          {position.symbol}
-                        </td>
-                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
-                          {fmtQty(position.quantity)}
-                        </td>
-                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
-                          {fmtMoney(position.entry_price)}
-                        </td>
-                        <td className="px-4 py-2 text-right tabular-nums">
-                          <div
-                            className={
-                              position.price_available &&
-                              position.current_price !== null
-                                ? "text-tradeo-text"
-                                : "text-tradeo-muted"
-                            }
-                          >
-                            {position.price_available &&
-                            position.current_price !== null
-                              ? fmtMoney(position.current_price)
-                              : "Sin precio"}
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-tradeo-muted">
-                            <span>{position.price_as_of ?? "—"}</span>
-                            {position.stale && (
-                              <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-semibold text-amber-400">
-                                STALE
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
-                          {fmtMoney(position.market_value)}
-                        </td>
-                        <td
-                          className={`px-4 py-2 text-right tabular-nums ${
-                            position.price_available &&
-                            position.current_price !== null
-                              ? toneClass(position.unrealized_pnl)
-                              : "text-tradeo-muted"
-                          }`}
-                        >
-                          {position.price_available &&
-                          position.current_price !== null
-                            ? fmtMoney(position.unrealized_pnl)
-                            : "—"}
-                        </td>
-                        <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
-                          {fmtMoney(position.stop)}
-                        </td>
-                        <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
-                          {fmtMoney(position.target)}
-                        </td>
-                        <td className="px-4 py-2">
-                          {position.thesis_id !== null ? (
-                            <Link
-                              href="/analysis"
-                              aria-label={`Abrir la Mesa de análisis (tesis ${position.thesis_id})`}
-                              className="text-tradeo-accent hover:underline"
-                            >
-                              Ver en Mesa
-                            </Link>
-                          ) : (
-                            <span className="text-tradeo-muted">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2">
-                          <StatusBadge status={position.status} />
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-
-          <Card className="p-5 space-y-4">
-            <div>
-              <h2 className="font-semibold text-tradeo-text">
-                Reiniciar cartera
-              </h2>
-              <p className="text-sm text-tradeo-muted">
-                Borra todas las posiciones simuladas y vuelve a empezar con el
-                capital indicado.
-              </p>
-            </div>
-            <form
-              onSubmit={reset}
-              noValidate
-              aria-busy={resetting}
-              className="flex flex-col gap-3 sm:flex-row sm:items-start"
-            >
-              <div className="w-full sm:max-w-xs">
-                <Field
-                  label="Capital inicial"
-                  id="portfolio-initial-cash"
-                  type="number"
-                  value={initialCash}
-                  onChange={(value) => {
-                    setInitialCash(value);
-                    if (cashError) setCashError("");
-                    if (actionError) setActionError(null);
-                  }}
-                  disabled={resetting}
-                  error={cashError || undefined}
-                  helper="USD. Debe ser mayor que cero."
-                />
-              </div>
-              <Button
-                type="submit"
-                variant="danger"
-                className="h-[38px] w-full sm:w-auto"
-                disabled={resetting}
-              >
-                <RotateCcw className="w-4 h-4 mr-1" aria-hidden="true" />
-                {resetting ? "Reiniciando..." : "Reiniciar cartera"}
-              </Button>
-            </form>
-
-            {actionError && (
-              <div
-                className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
-                role="alert"
-              >
-                <p>{actionError.message}</p>
-                {actionError.detail && (
-                  <details className="mt-2">
+          {status === "loading" ? (
+            <p className="text-sm text-tradeo-muted" role="status">
+              Cargando cartera...
+            </p>
+          ) : status === "error" ? (
+            <Card className="p-5">
+              <div className="space-y-3" role="alert">
+                <p className="text-sm text-red-400">
+                  No se pudo cargar la cartera:{" "}
+                  {loadError?.message ?? "Error desconocido."}
+                </p>
+                {loadError?.detail && (
+                  <details>
                     <summary className="cursor-pointer text-xs text-red-300/80">
                       Detalle técnico
                     </summary>
                     <p className="mt-1 break-all font-mono text-xs text-red-300/80">
-                      {actionError.detail}
+                      {loadError.detail}
                     </p>
                   </details>
                 )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => void loadPortfolio()}
+                >
+                  Reintentar
+                </Button>
               </div>
-            )}
-            {notice && (
-              <div
-                className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
-                role="status"
-              >
-                {notice}
+            </Card>
+          ) : snapshot ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <StatCard
+                  label="Efectivo"
+                  value={fmtMoney(snapshot.account.cash)}
+                  hint={`Inicial ${fmtMoney(snapshot.account.initial_cash)}`}
+                  icon={<Wallet className="w-4 h-4" aria-hidden="true" />}
+                />
+                <StatCard
+                  label="Equity"
+                  value={fmtMoney(snapshot.equity)}
+                  icon={<Building className="w-4 h-4" aria-hidden="true" />}
+                />
+                <StatCard
+                  label="P&L total"
+                  value={`${fmtMoney(snapshot.pnl_total)} (${fmtPct(
+                    snapshot.return_pct,
+                  )})`}
+                  tone={toneClass(snapshot.pnl_total)}
+                  icon={
+                    snapshot.pnl_total >= 0 ? (
+                      <TrendingUp className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <TrendingDown className="w-4 h-4" aria-hidden="true" />
+                    )
+                  }
+                />
+                <StatCard
+                  label="Realizado"
+                  value={fmtMoney(snapshot.realized_pnl)}
+                  tone={toneClass(snapshot.realized_pnl)}
+                  icon={<CircleDollarSign className="w-4 h-4" aria-hidden="true" />}
+                />
+                <StatCard
+                  label="No realizado"
+                  value={fmtMoney(snapshot.unrealized_pnl)}
+                  tone={toneClass(snapshot.unrealized_pnl)}
+                  icon={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
+                />
               </div>
-            )}
-          </Card>
-        </>
+
+              <Card className="p-0 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tradeo-border px-5 py-3">
+                  <h2 className="font-semibold text-tradeo-text">
+                    Posiciones abiertas
+                  </h2>
+                  <span className="text-xs text-tradeo-muted">
+                    {positions.length} posici{positions.length === 1 ? "ón" : "ones"}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[900px] text-sm">
+                    <caption className="sr-only">
+                      Posiciones abiertas de la cartera simulada
+                    </caption>
+                    <thead className="bg-tradeo-bg text-tradeo-muted">
+                      <tr>
+                        <th scope="col" className="px-4 py-2 text-left font-medium">Símbolo</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">
+                          Cantidad
+                        </th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">
+                          Entrada
+                        </th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">
+                          Actual
+                        </th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Valor</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">
+                          P&L no realizado
+                        </th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">Stop</th>
+                        <th scope="col" className="px-4 py-2 text-right font-medium">
+                          Objetivo
+                        </th>
+                        <th scope="col" className="px-4 py-2 text-left font-medium">Tesis</th>
+                        <th scope="col" className="px-4 py-2 text-left font-medium">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {positions.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={10}
+                            className="px-4 py-6 text-center text-sm text-tradeo-muted"
+                          >
+                            Sin posiciones abiertas.
+                          </td>
+                        </tr>
+                      ) : (
+                        positions.map((position) => (
+                          <tr
+                            key={position.symbol}
+                            className="border-t border-tradeo-border hover:bg-[#151519]"
+                          >
+                            <td className="px-4 py-2 font-medium text-tradeo-text">
+                              {position.symbol}
+                            </td>
+                            <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                              {fmtQty(position.quantity)}
+                            </td>
+                            <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                              {fmtMoney(position.entry_price)}
+                            </td>
+                            <td className="px-4 py-2 text-right tabular-nums">
+                              <div
+                                className={
+                                  position.price_available &&
+                                  position.current_price !== null
+                                    ? "text-tradeo-text"
+                                    : "text-tradeo-muted"
+                                }
+                              >
+                                {position.price_available &&
+                                position.current_price !== null
+                                  ? fmtMoney(position.current_price)
+                                  : "Sin precio"}
+                              </div>
+                              <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-tradeo-muted">
+                                <span>{position.price_as_of ?? "—"}</span>
+                                {position.stale && (
+                                  <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-semibold text-amber-400">
+                                    STALE
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 text-right text-tradeo-text tabular-nums">
+                              {fmtMoney(position.market_value)}
+                            </td>
+                            <td
+                              className={`px-4 py-2 text-right tabular-nums ${
+                                position.price_available &&
+                                position.current_price !== null
+                                  ? toneClass(position.unrealized_pnl)
+                                  : "text-tradeo-muted"
+                              }`}
+                            >
+                              {position.price_available &&
+                              position.current_price !== null
+                                ? fmtMoney(position.unrealized_pnl)
+                                : "—"}
+                            </td>
+                            <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
+                              {fmtMoney(position.stop)}
+                            </td>
+                            <td className="px-4 py-2 text-right text-tradeo-muted tabular-nums">
+                              {fmtMoney(position.target)}
+                            </td>
+                            <td className="px-4 py-2">
+                              {position.thesis_id !== null ? (
+                                <Link
+                                  href="/analysis"
+                                  aria-label={`Abrir la Mesa de análisis (tesis ${position.thesis_id})`}
+                                  className="text-tradeo-accent hover:underline"
+                                >
+                                  Ver en Mesa
+                                </Link>
+                              ) : (
+                                <span className="text-tradeo-muted">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2">
+                              <StatusBadge status={position.status} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+
+              <Card className="p-5 space-y-4">
+                <div>
+                  <h2 className="font-semibold text-tradeo-text">
+                    Reiniciar cartera
+                  </h2>
+                  <p className="text-sm text-tradeo-muted">
+                    Borra todas las posiciones simuladas y vuelve a empezar con el
+                    capital indicado.
+                  </p>
+                </div>
+                <form
+                  onSubmit={reset}
+                  noValidate
+                  aria-busy={resetting}
+                  className="flex flex-col gap-3 sm:flex-row sm:items-start"
+                >
+                  <div className="w-full sm:max-w-xs">
+                    <Field
+                      label="Capital inicial"
+                      id="portfolio-initial-cash"
+                      type="number"
+                      value={initialCash}
+                      onChange={(value) => {
+                        setInitialCash(value);
+                        if (cashError) setCashError("");
+                        if (actionError) setActionError(null);
+                      }}
+                      disabled={resetting}
+                      error={cashError || undefined}
+                      helper="USD. Debe ser mayor que cero."
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="danger"
+                    className="h-[38px] w-full sm:w-auto"
+                    disabled={resetting}
+                  >
+                    <RotateCcw className="w-4 h-4 mr-1" aria-hidden="true" />
+                    {resetting ? "Reiniciando..." : "Reiniciar cartera"}
+                  </Button>
+                </form>
+
+                {actionError && (
+                  <div
+                    className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400"
+                    role="alert"
+                  >
+                    <p>{actionError.message}</p>
+                    {actionError.detail && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-xs text-red-300/80">
+                          Detalle técnico
+                        </summary>
+                        <p className="mt-1 break-all font-mono text-xs text-red-300/80">
+                          {actionError.detail}
+                        </p>
+                      </details>
+                    )}
+                  </div>
+                )}
+                {notice && (
+                  <div
+                    className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400"
+                    role="status"
+                  >
+                    {notice}
+                  </div>
+                )}
+              </Card>
+            </>
+          ) : (
+            <Card className="p-8 text-center text-sm text-tradeo-muted">
+              No hay datos de cartera disponibles.
+            </Card>
+          )}
+        </div>
       ) : (
-        <Card className="p-8 text-center text-sm text-tradeo-muted">
-          No hay datos de cartera disponibles.
-        </Card>
+        <div
+          role="tabpanel"
+          id="portfolio-panel-real"
+          aria-labelledby="portfolio-tab-real"
+        >
+          <RealPanel />
+        </div>
       )}
     </div>
   );

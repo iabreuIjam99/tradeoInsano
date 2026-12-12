@@ -27,6 +27,22 @@ npm --prefix frontend run lint
 - Toda recomendación exige evidencia y backtest; el LLM propone, el código decide.
 - Commits con `git commit -F <archivo>` (el shell de Windows rompe comillas dobles).
 
+## Flujo de ramas (obligatorio)
+
+- **Todo cambio nuevo se hace en la rama `prueba`.** Si no existe, crearla desde
+  la rama principal (`master`).
+- **No commitear cambios directamente en `master`** ni mergear/pushear a la rama
+  principal sin permiso. El usuario llama "main" a la rama principal; en este
+  repositorio esa rama es `master`.
+- Al terminar un cambio: dejarlo **commiteado en `prueba`**, indicar qué se probó
+  y **esperar validación**. No hacer `git push` de `prueba` salvo que el usuario
+  lo pida.
+- Solo cuando el usuario **valide y confirme explícitamente** ("push a main",
+  "mergea", "sube los cambios"): integrar `prueba` en `master` y ejecutar
+  `git push origin master`.
+- Para saltarse esta regla hace falta una instrucción explícita del usuario en
+  ese momento; no se asume por urgencia ni por costumbre.
+
 ## Skills de trading (método + proceso)
 
 Hay dos fuentes vendorizadas, indexadas en `skills/index.json`:

@@ -265,7 +265,12 @@ def test_report_requires_exact_spy_bars(client, db_session):
 
     assert summary["spy_return_pct"] is None
     assert summary["alpha_pct"] is None
+    assert summary["provisional"] is False
+    assert summary["alpha_reason"] == (
+        "sin cierre SPY exacto en las fechas alineadas"
+    )
     assert "exacto" in report.body_text
+    assert "Alpha: no disponible (sin cierre SPY exacto" in report.body_text
 
 
 def test_historical_report_omits_current_positions(client, db_session):
@@ -356,7 +361,7 @@ def test_snapshot_past_missing_uses_nearest_and_future_clamps(
     assert future.date == today
 
 
-def test_body_uses_dash_when_alpha_is_none(client, db_session):
+def test_body_says_alpha_unavailable_when_not_computable(client, db_session):
     start = date(2025, 1, 1)
     end = date(2025, 1, 2)
     add_snapshot(db_session, start, 0.0)
@@ -365,8 +370,185 @@ def test_body_uses_dash_when_alpha_is_none(client, db_session):
     add_bar(db_session, "SPY", end, 101.0)
 
     report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
 
-    assert "Alpha: —" in report.body_text
+    assert summary["alpha_pct"] is None
+    assert summary["alpha_reason"] == "equity inicial no válida"
+    assert "Alpha: no disponible" in report.body_text
+    assert "equity inicial no válida" in report.body_text
+    assert "Alpha: —" not in report.body_text
+
+
+def test_monday_daily_uses_previous_friday_baseline(client, db_session):
+    friday = date(2025, 1, 3)
+    monday = date(2025, 1, 6)
+    add_snapshot(db_session, friday, 10_000.0)
+    add_snapshot(db_session, monday, 10_100.0)
+    add_bar(db_session, "SPY", friday, 100.0)
+    add_bar(db_session, "SPY", monday, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=monday)
+    summary = json.loads(report.summary_json)
+
+    assert summary["expected_equity_start_date"] == friday.isoformat()
+    assert summary["expected_equity_end_date"] == monday.isoformat()
+    assert summary["equity_start_date"] == friday.isoformat()
+    assert summary["provisional"] is False
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+    assert "Reporte provisional" not in report.body_text
+
+
+def test_monday_ignores_weekend_snapshot_for_baseline(
+    client, db_session
+):
+    friday = date(2025, 1, 3)
+    saturday = date(2025, 1, 4)
+    monday = date(2025, 1, 6)
+    add_snapshot(db_session, friday, 10_000.0)
+    add_snapshot(db_session, saturday, 9_900.0)
+    add_snapshot(db_session, monday, 10_100.0)
+    add_bar(db_session, "SPY", friday, 100.0)
+    add_bar(db_session, "SPY", monday, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=monday)
+    summary = json.loads(report.summary_json)
+
+    assert summary["expected_equity_start_date"] == friday.isoformat()
+    assert summary["equity_start_date"] == friday.isoformat()
+    assert summary["equity_start"] == pytest.approx(10_000.0)
+    assert summary["provisional"] is False
+    assert summary["provisional_reason"] is None
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+    assert "Reporte provisional" not in report.body_text
+
+
+def test_tuesday_after_missing_monday_snapshot_is_provisional(
+    client, db_session
+):
+    friday = date(2025, 1, 3)
+    tuesday = date(2025, 1, 7)
+    add_snapshot(db_session, friday, 10_000.0)
+    add_snapshot(db_session, tuesday, 10_100.0)
+
+    report = generate_report(db_session, "daily", as_of=tuesday)
+    summary = json.loads(report.summary_json)
+
+    assert summary["expected_equity_start_date"] == "2025-01-06"
+    assert summary["equity_start_date"] == friday.isoformat()
+    assert summary["provisional"] is True
+    assert summary["alpha_pct"] is None
+    assert "2025-01-06" in summary["provisional_reason"]
+    assert "2025-01-03" in summary["provisional_reason"]
+    assert "Reporte provisional" in report.body_text
+
+
+def test_missing_exact_start_snapshot_marks_provisional(
+    client, db_session
+):
+    end = date(2026, 1, 10)
+    add_snapshot(db_session, date(2026, 1, 8), 10_000.0)
+    add_snapshot(db_session, end, 10_100.0)
+    add_bar(db_session, "SPY", date(2026, 1, 8), 100.0)
+    add_bar(db_session, "SPY", end, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["provisional"] is True
+    assert summary["alpha_pct"] is None
+    assert summary["alpha_reason"]
+    assert summary["expected_equity_start_date"] == "2026-01-09"
+    assert summary["expected_equity_end_date"] == "2026-01-10"
+    assert summary["equity_start_date"] == "2026-01-08"
+    assert summary["equity_end_date"] == "2026-01-10"
+    # Retorno y SPY siguen calculados con las fechas reales.
+    assert summary["return_pct"] == pytest.approx(0.01)
+    assert summary["spy_return_pct"] == pytest.approx(0.01)
+    assert summary["spy_as_of"] == "2026-01-10"
+    assert "2026-01-08" in summary["provisional_reason"]
+    assert "2026-01-09" in summary["provisional_reason"]
+    assert "Reporte provisional" in report.body_text
+    assert "Alpha: no disponible" in report.body_text
+    assert "Alpha: —" not in report.body_text
+
+
+def test_missing_exact_end_snapshot_marks_provisional(
+    client, db_session
+):
+    end = date(2026, 1, 10)
+    add_snapshot(db_session, date(2026, 1, 9), 10_000.0)
+    add_bar(db_session, "SPY", date(2026, 1, 9), 100.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["provisional"] is True
+    assert summary["alpha_pct"] is None
+    assert summary["equity_start_date"] == "2026-01-09"
+    assert summary["equity_end_date"] == "2026-01-09"
+    assert "fin" in summary["provisional_reason"]
+    assert "2026-01-10" in summary["provisional_reason"]
+    assert "Reporte provisional" in report.body_text
+    assert "Alpha: no disponible" in report.body_text
+
+
+def test_exact_snapshots_are_not_provisional(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 2)
+    add_snapshot(db_session, start, 10_000.0)
+    add_snapshot(db_session, end, 10_100.0)
+    add_bar(db_session, "SPY", start, 100.0)
+    add_bar(db_session, "SPY", end, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["provisional"] is False
+    assert summary["provisional_reason"] is None
+    assert summary["alpha_reason"] is None
+    assert summary["expected_equity_start_date"] == start.isoformat()
+    assert summary["expected_equity_end_date"] == end.isoformat()
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+    assert "Reporte provisional" not in report.body_text
+
+
+def test_weekly_expected_snapshot_window(client, db_session):
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 7)
+    add_snapshot(db_session, start - timedelta(days=1), 10_000.0)
+    add_snapshot(db_session, end, 10_500.0)
+    add_bar(db_session, "SPY", start - timedelta(days=1), 100.0)
+    add_bar(db_session, "SPY", end, 105.0)
+
+    report = generate_report(db_session, "weekly", as_of=end)
+    summary = json.loads(report.summary_json)
+
+    assert summary["expected_equity_start_date"] == "2024-12-31"
+    assert summary["expected_equity_end_date"] == "2025-01-07"
+    assert summary["provisional"] is False
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+
+
+def test_persisted_report_is_not_rewritten(client, db_session):
+    end = date(2025, 1, 2)
+    legacy = Report(
+        kind="daily",
+        period_start=end,
+        period_end=end,
+        summary_json=json.dumps({"kind": "daily", "legacy": True}),
+        body_text="legacy body",
+    )
+    db_session.add(legacy)
+    db_session.commit()
+    db_session.refresh(legacy)
+
+    same = generate_report(db_session, "daily", as_of=end)
+    payload = report_to_dict(same)
+
+    assert same.id == legacy.id
+    assert same.body_text == "legacy body"
+    assert payload["summary"] == {"kind": "daily", "legacy": True}
+    assert db_session.query(Report).count() == 1
 
 
 def test_report_counts_include_range_boundaries(client, db_session):
@@ -501,7 +683,13 @@ def test_report_uses_actual_snapshot_dates_for_spy(client, db_session):
     assert summary["spy_as_of"] == end.isoformat()
     assert summary["spy_return_pct"] is None
     assert summary["alpha_pct"] is None
+    assert summary["provisional"] is True
+    assert summary["alpha_reason"]
+    assert summary["expected_equity_start_date"] == (
+        end - timedelta(days=1)
+    ).isoformat()
     assert "sin snapshots" in report.body_text
+    assert "Reporte provisional" in report.body_text
 
 
 def test_snapshot_freezes_after_daily_report(client, db_session):

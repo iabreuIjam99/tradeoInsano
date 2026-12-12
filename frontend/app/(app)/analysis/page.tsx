@@ -34,6 +34,8 @@ interface EvidenceItem {
   kind: string;
   ref: string;
   detail: string;
+  model?: string | null;
+  image_hash?: string | null;
 }
 
 interface AgentOutput {
@@ -223,6 +225,7 @@ const EVIDENCE_LABELS: Record<string, string> = {
   indicator: "Indicador",
   news: "Noticia",
   observation: "Observación",
+  chart_vision: "Visión del gráfico",
 };
 
 const PRICE_FORMAT = new Intl.NumberFormat("en-US", {
@@ -396,12 +399,14 @@ function normalizeEvidence(value: unknown): EvidenceItem[] {
   const items: EvidenceItem[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
-    const { kind, ref, detail } = item;
+    const { kind, ref, detail, model, image_hash } = item;
     if (typeof kind !== "string" || typeof ref !== "string") continue;
     items.push({
       kind,
       ref,
       detail: typeof detail === "string" ? detail : "",
+      model: typeof model === "string" ? model : null,
+      image_hash: typeof image_hash === "string" ? image_hash : null,
     });
   }
   return items;
@@ -929,6 +934,11 @@ function ThesisResults({ detail }: { detail: Thesis }) {
                   <p className="mt-1.5 whitespace-pre-wrap break-words text-sm text-tradeo-text">
                     {item.detail}
                   </p>
+                  {item.model && (
+                    <p className="mt-1 break-all font-mono text-xs text-tradeo-muted">
+                      Modelo: {item.model}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

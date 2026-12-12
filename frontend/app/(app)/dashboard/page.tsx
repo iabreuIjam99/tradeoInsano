@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/button";
 import { Card } from "@/components/card";
 import {
@@ -29,6 +29,16 @@ interface DashboardSummary {
   alerts_today: number;
   unread_alerts: number;
   next_run_at: string | null;
+}
+interface DegradedSummary {
+  api: "degraded";
+  db: string;
+  detail: string;
+}
+type SummaryPayload = DashboardSummary | DegradedSummary;
+
+function isDegradedSummary(value: SummaryPayload): value is DegradedSummary {
+  return value.api === "degraded";
 }
 interface RunNowResult {
   ran_at: string;
@@ -94,6 +104,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [degradedDetail, setDegradedDetail] = useState<string | null>(null);
   const [endpointErrors, setEndpointErrors] = useState<Record<string, string>>(
     {},
   );
@@ -111,7 +122,7 @@ export default function DashboardPage() {
       const [meResult, healthResult, summaryResult] = await Promise.allSettled([
         api<Me>("/api/auth/me", { signal }),
         api<Health>("/api/health", { signal }),
-        api<DashboardSummary>("/api/dashboard/summary", { signal }),
+        api<SummaryPayload>("/api/dashboard/summary", { signal }),
       ]);
 
       if (!shouldApply()) return;
@@ -119,16 +130,33 @@ export default function DashboardPage() {
       const nextErrors: Record<string, string> = {};
       const hadUser = meResult.status === "fulfilled";
       const hadHealth = healthResult.status === "fulfilled";
-      const hadSummary = summaryResult.status === "fulfilled";
 
       setUser(hadUser ? meResult.value.username : null);
       setHealth(hadHealth ? healthResult.value : null);
-      setSummary(hadSummary ? summaryResult.value : null);
+
+      let degraded: string | null = null;
+      if (summaryResult.status === "fulfilled") {
+        if (isDegradedSummary(summaryResult.value)) {
+          setSummary(null);
+          degraded =
+            summaryResult.value.detail || "El resumen del panel no está disponible.";
+        } else {
+          setSummary(summaryResult.value);
+        }
+      } else {
+        setSummary(null);
+        const reason = summaryResult.reason;
+        if (reason instanceof ApiError && reason.status === 503) {
+          degraded = reason.detail || "La base de datos no responde.";
+        } else {
+          nextErrors.summary = errorMessage(reason);
+        }
+      }
 
       if (!hadUser) nextErrors.me = errorMessage(meResult.reason);
       if (!hadHealth) nextErrors.health = errorMessage(healthResult.reason);
-      if (!hadSummary) nextErrors.summary = errorMessage(summaryResult.reason);
 
+      setDegradedDetail(degraded);
       setEndpointErrors(nextErrors);
       setLoading(false);
     },
@@ -205,6 +233,16 @@ export default function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {degradedDetail && (
+        <div
+          className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300"
+          role="alert"
+        >
+          <p className="font-semibold">Panel degradado</p>
+          <p>{degradedDetail}</p>
+        </div>
+      )}
 
       {summaryError && (
         <div
@@ -285,9 +323,19 @@ export default function DashboardPage() {
       </div>
 
       <p className="text-xs text-tradeo-muted">
-        Fase 4: el ciclo diario analiza, abre posiciones simuladas y genera
-        alertas. No ejecuta órdenes reales; se programa de lunes a viernes a
-        las 18:15 (America/Santo_Domingo).
+        El ciclo diario analiza, genera señales simuladas y no ejecuta órdenes
+        reales; se programa de lunes a viernes a las 18:15
+        (America/Santo_Domingo). La cartera real es solo lectura y no se opera.
+      </p>
+
+      <p className="text-xs text-tradeo-muted">
+        ¿Necesitas analizar un símbolo o revisar una tesis?{" "}
+        <Link
+          href="/analysis"
+          className="font-medium text-tradeo-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+        >
+          Abrir análisis
+        </Link>
       </p>
     </div>
   );
