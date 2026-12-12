@@ -10,11 +10,14 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.analysis.gate import evaluate_thesis
+from app.analysis.pipeline import run_analysis
 from app.analytics.charts import render_chart_png
 from app.analytics.indicators import compute_indicators
 from app.llm.client import LLMError, LLMResult
 from app.models.bar import Bar
 from app.models.chart_observation import ChartObservation
+from app.models.instrument import Instrument
 from app.services.secrets_store import SecretsStore
 from app.vision.service import (
     VisionSession,
@@ -758,3 +761,492 @@ def test_vision_session_unconfigured_reports_skipped(db_session):
     assert result["reason"] == "not_configured"
     assert session.stats["configured"] is False
     assert session.stats["skipped"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Settings API (F6 task 2)
+# ---------------------------------------------------------------------------
+
+TECHNICAL = {
+    "stance": "bullish",
+    "confidence": 0.7,
+    "observations": ["SMA20 > SMA50", "RSI14 en 62"],
+    "risks": ["Volatilidad intradía"],
+}
+NEWS = {
+    "stance": "neutral",
+    "confidence": 0.6,
+    "observations": ["Titular positivo", "Sin sorpresas macro"],
+    "risks": ["Evento de tipos"],
+}
+SYNTHESIS = {
+    "action": "buy",
+    "confidence": 0.7,
+    "entry": 100.0,
+    "stop": 95.0,
+    "target": 110.0,
+    "horizon_days": 30,
+    "thesis": "Ruptura con volumen y soporte en la media de 50.",
+    "risks": ["Stop ajustado"],
+}
+
+
+def _auth(client) -> dict:
+    client.post("/api/auth/setup", json={"password": "secreto123"})
+    resp = client.post("/api/auth/login", json={"password": "secreto123"})
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def seed_pipeline_market(
+    db, symbol: str = "AAPL", days: int = 120
+) -> None:
+    """Fresh bars so the gate sees non-stale context."""
+    db.add(Instrument(symbol=symbol, name="Apple Inc.", sector="Technology"))
+    start = date.today() - timedelta(days=days - 1)
+    for index in range(days):
+        close = 100.0
+        db.add(
+            Bar(
+                symbol=symbol,
+                date=start + timedelta(days=index),
+                open=close - 0.2,
+                high=close + 0.5,
+                low=close - 0.5,
+                close=close,
+                volume=1_000_000 + index,
+            )
+        )
+    db.commit()
+
+
+class FakePipelineLLM:
+    """Deterministic three-call LLM for the analysis pipeline."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[dict]] = []
+        self.closed = False
+        self._responses: list[dict] = [TECHNICAL, NEWS, SYNTHESIS]
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        self.calls.append(messages)
+        payload = (
+            self._responses.pop(0) if self._responses else SYNTHESIS
+        )
+        return LLMResult(
+            content=json.dumps(payload),
+            model="fake-main",
+            usage={
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+            },
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture()
+def fake_llm() -> FakePipelineLLM:
+    return FakePipelineLLM()
+
+
+def vision_ok(**overrides) -> dict:
+    payload = {
+        "status": "ok",
+        "symbol": "AAPL",
+        "summary": "Canal alcista con soporte en la EMA20.",
+        "observation": "{}",
+        "as_of": "2025-01-05",
+        "image_hash": "a" * 64,
+        "model": "fake-vision",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_vision_settings_masked(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "vision-x",
+            "api_key": "sk-vision-1234",
+            "supports_images": True,
+        },
+    )
+
+    body = client.get("/api/settings/vision", headers=auth).json()
+
+    assert body["api_key_masked"] == "••••1234"
+    assert body["api_key_set"] is True
+    assert "sk-vision" not in str(body)
+    assert body["configured"] is True
+    assert body["enabled"] is True
+    assert body["provider"] == "openai"
+    assert body["base_url"] == "https://api.example.com/v1"
+    assert body["model"] == "vision-x"
+    assert body["supports_images"] is True
+
+
+def test_vision_settings_defaults_and_auth(client):
+    assert client.get("/api/settings/vision").status_code == 401
+
+    auth = _auth(client)
+    body = client.get("/api/settings/vision", headers=auth).json()
+
+    assert body["configured"] is False
+    assert body["enabled"] is False
+    assert body["api_key_masked"] == "••••"
+    assert body["api_key_set"] is False
+    assert body["max_images_per_cycle"] == 3
+    assert body["timeout_seconds"] == 60
+    assert body["cache_days"] == 7
+    assert body["gate_required"] is False
+
+
+def test_vision_settings_partial_put_keeps_secret(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "vision-x",
+            "api_key": "sk-vision-1234",
+        },
+    )
+
+    client.put(
+        "/api/settings/vision", headers=auth, json={"model": "other-vision"}
+    )
+    # An explicit empty secret must never erase the stored key.
+    client.put(
+        "/api/settings/vision", headers=auth, json={"api_key": ""}
+    )
+
+    body = client.get("/api/settings/vision", headers=auth).json()
+    assert body["model"] == "other-vision"
+    assert body["api_key_masked"] == "••••1234"
+    assert body["configured"] is True
+
+
+def test_vision_settings_empty_strings_clear_fields(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "vision-x",
+            "api_key": "sk-vision-1234",
+        },
+    )
+
+    resp = client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={"provider": "", "base_url": "", "model": ""},
+    )
+
+    assert resp.status_code == 200
+    body = client.get("/api/settings/vision", headers=auth).json()
+    assert body["provider"] is None
+    assert body["base_url"] is None
+    assert body["model"] is None
+    assert body["configured"] is False
+
+
+def test_vision_settings_clear_api_key(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "vision-x",
+            "api_key": "sk-vision-1234",
+        },
+    )
+
+    resp = client.put(
+        "/api/settings/vision", headers=auth, json={"clear_api_key": True}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["api_key_masked"] == "••••"
+    assert resp.json()["configured"] is False
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["ftp://invalid.example.com", "http://user:pass@host"],
+)
+def test_vision_settings_rejects_malformed_base_url(client, base_url):
+    auth = _auth(client)
+
+    resp = client.put(
+        "/api/settings/vision", headers=auth, json={"base_url": base_url}
+    )
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"max_images_per_cycle": 0},
+        {"max_images_per_cycle": 11},
+        {"timeout_seconds": 4},
+        {"timeout_seconds": 181},
+        {"cache_days": -1},
+        {"cache_days": 31},
+        {"provider": "x" * 41},
+    ],
+)
+def test_vision_settings_enforces_field_bounds(client, payload):
+    auth = _auth(client)
+
+    resp = client.put("/api/settings/vision", headers=auth, json=payload)
+
+    assert resp.status_code == 422
+
+
+def test_vision_settings_accepts_any_provider(client):
+    auth = _auth(client)
+
+    resp = client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={"provider": "  gemini  "},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["provider"] == "gemini"
+
+
+def test_vision_settings_audit_has_no_secret(client):
+    auth = _auth(client)
+    client.put(
+        "/api/settings/vision",
+        headers=auth,
+        json={
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://api.example.com/v1",
+            "model": "vision-x",
+            "api_key": "sk-vision-1234",
+        },
+    )
+
+    audit = client.get("/api/audit?limit=50", headers=auth).json()
+    event = next(
+        item
+        for item in audit
+        if item["action"] == "settings.vision.updated"
+    )
+
+    assert "sk-vision-1234" not in json.dumps(event)
+    assert event["detail"]["provider"] == "openai"
+    assert event["detail"]["model"] == "vision-x"
+    assert event["detail"]["api_key_present"] is True
+
+
+# ---------------------------------------------------------------------------
+# Gate vision requirement
+# ---------------------------------------------------------------------------
+
+GATE_THESIS = {
+    "action": "buy",
+    "confidence": 0.7,
+    "entry": 100.0,
+    "stop": 95.0,
+    "target": 110.0,
+    "horizon_days": 30,
+}
+GATE_EVIDENCE = [
+    {"kind": "price", "ref": "AAPL@2025-01-05", "detail": "close"},
+    {"kind": "indicator", "ref": "rsi14", "detail": "62"},
+    {"kind": "observation", "ref": "technical:0", "detail": "SMA"},
+    {"kind": "observation", "ref": "news:0", "detail": "headline"},
+]
+
+
+def test_gate_requires_vision_when_configured():
+    status, reasons = evaluate_thesis(
+        GATE_THESIS, GATE_EVIDENCE, vision_required=True
+    )
+
+    assert status == "rejected"
+    assert "Falta visión del gráfico" in reasons
+
+
+def test_gate_vision_not_required_by_default():
+    status, reasons = evaluate_thesis(GATE_THESIS, GATE_EVIDENCE)
+
+    assert status == "needs_review"
+    assert "Falta visión del gráfico" not in reasons
+
+
+def test_gate_chart_vision_evidence_satisfies_requirement():
+    evidence = [
+        *GATE_EVIDENCE,
+        {
+            "kind": "chart_vision",
+            "ref": "AAPL@2025-01-05",
+            "detail": "Canal alcista",
+            "model": "vision-x",
+            "image_hash": "a" * 64,
+        },
+    ]
+
+    status, reasons = evaluate_thesis(
+        GATE_THESIS, evidence, vision_required=True
+    )
+
+    assert "Falta visión del gráfico" not in reasons
+
+
+def test_gate_hold_does_not_require_vision():
+    status, reasons = evaluate_thesis(
+        dict(GATE_THESIS, action="hold"),
+        GATE_EVIDENCE,
+        vision_required=True,
+    )
+
+    assert status == "not_applicable"
+
+
+# ---------------------------------------------------------------------------
+# Pipeline vision integration
+# ---------------------------------------------------------------------------
+
+
+def test_analysis_keeps_working_when_vision_fails(db_session, fake_llm):
+    seed_pipeline_market(db_session)
+    calls: list[str] = []
+
+    def failing_vision(db, symbol: str) -> dict:
+        calls.append(symbol)
+        return {"status": "failed", "reason": "LLM timeout"}
+
+    result = run_analysis(
+        db_session, "AAPL", fake_llm, vision=failing_vision
+    )
+
+    assert result.thesis_id > 0
+    assert result.cached is False
+    assert calls == ["AAPL"]
+    assert not any(
+        item["kind"] == "chart_vision" for item in result.evidence
+    )
+    assert len(fake_llm.calls) == 3
+
+
+def test_analysis_appends_vision_evidence_and_summary(
+    db_session, fake_llm
+):
+    seed_pipeline_market(db_session)
+    summary = "Canal alcista con soporte en la EMA20."
+
+    result = run_analysis(
+        db_session,
+        "AAPL",
+        fake_llm,
+        vision=lambda db, symbol: vision_ok(summary=summary),
+    )
+
+    chart = [
+        item
+        for item in result.evidence
+        if item["kind"] == "chart_vision"
+    ]
+    assert len(chart) == 1
+    assert chart[0] == {
+        "kind": "chart_vision",
+        "ref": "AAPL@2025-01-05",
+        "detail": summary,
+        "model": "fake-vision",
+        "image_hash": "a" * 64,
+    }
+    assert result.cached is False
+    synthesis_user = fake_llm.calls[2][1]["content"]
+    assert summary in synthesis_user
+    assert "opcional" in synthesis_user.lower()
+    assert "backtest" in synthesis_user.lower()
+
+
+def test_analysis_cached_vision_sets_flag(db_session, fake_llm):
+    seed_pipeline_market(db_session)
+
+    result = run_analysis(
+        db_session,
+        "AAPL",
+        fake_llm,
+        vision=lambda db, symbol: vision_ok(status="cached"),
+    )
+
+    assert result.cached is True
+    assert any(
+        item["kind"] == "chart_vision" for item in result.evidence
+    )
+
+
+def test_analysis_never_requires_absent_vision(db_session, fake_llm):
+    seed_pipeline_market(db_session)
+
+    result = run_analysis(
+        db_session, "AAPL", fake_llm, vision_required=True
+    )
+
+    assert result.gate_status == "needs_review"
+    assert "Falta visión del gráfico" not in result.gate_reasons
+
+
+def test_analysis_requires_vision_when_callable_is_present(
+    db_session, fake_llm
+):
+    seed_pipeline_market(db_session)
+
+    result = run_analysis(
+        db_session,
+        "AAPL",
+        fake_llm,
+        vision=lambda db, symbol: {
+            "status": "failed",
+            "reason": "LLM timeout",
+        },
+        vision_required=True,
+    )
+
+    assert result.gate_status == "rejected"
+    assert "Falta visión del gráfico" in result.gate_reasons
+
+
+def test_analysis_vision_callable_errors_do_not_abort(
+    db_session, fake_llm
+):
+    seed_pipeline_market(db_session)
+
+    def exploding_vision(db, symbol: str) -> dict:
+        raise RuntimeError("vision exploded")
+
+    result = run_analysis(
+        db_session, "AAPL", fake_llm, vision=exploding_vision
+    )
+
+    assert result.thesis_id > 0
+    assert not any(
+        item["kind"] == "chart_vision" for item in result.evidence
+    )

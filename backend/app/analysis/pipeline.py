@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,6 +15,9 @@ from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
 from app.models.backtest import BacktestRun
 from app.models.thesis import Thesis
+from app.vision.service import vision_evidence
+
+logger = logging.getLogger(__name__)
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 _STANCES = {"bullish", "bearish", "neutral"}
@@ -46,6 +50,7 @@ class ThesisResult:
     stale: bool | None
     backtest: dict | None
     context_hash: str
+    cached: bool = False
 
 
 def parse_json_response(text: str) -> dict:
@@ -172,19 +177,28 @@ def _parse_or_error(content: object) -> dict:
         raise AnalysisError("Invalid LLM response") from exc
 
 
-def _synthesis_user(context: dict, agents: dict) -> str:
+def _synthesis_user(
+    context: dict, agents: dict, chart_analysis: str | None = None
+) -> str:
     context_json = json.dumps(
         context, ensure_ascii=False, sort_keys=True, default=str
     )
     agents_json = json.dumps(
         agents, ensure_ascii=False, sort_keys=True, default=str
     )
-    return (
+    parts = [
         f"Símbolo: {context.get('symbol', '')}\n"
         f"Contexto:\n{context_json}\n"
-        f"Informes de agentes:\n{agents_json}\n\n"
-        "Devuelve la tesis operativa en el JSON indicado."
-    )
+        f"Informes de agentes:\n{agents_json}\n"
+    ]
+    if chart_analysis:
+        parts.append(
+            "Observación de visión del gráfico (evidencia opcional; no "
+            f"sustituye al backtest ni a los datos numéricos):\n"
+            f"{chart_analysis}\n"
+        )
+    parts.append("Devuelve la tesis operativa en el JSON indicado.")
+    return "\n".join(parts)
 
 
 def _build_evidence(context: dict, agents: dict) -> list[dict]:
@@ -332,9 +346,20 @@ def _load_backtest(
 
 
 def run_analysis(
-    db, symbol: str, llm, backtest_run_id: int | None = None
+    db,
+    symbol: str,
+    llm,
+    backtest_run_id: int | None = None,
+    *,
+    vision=None,
+    vision_required: bool = False,
 ) -> ThesisResult:
     """Run two role calls plus synthesis, gate, persist and return the thesis."""
+    # Never require what is absent: the caller only sets this flag when a
+    # vision callable (a configured VisionSession) is actually supplied.
+    if vision is None:
+        vision_required = False
+
     context = build_context(db, symbol)
     normalized = str(context["symbol"])
     backtest_row, backtest_snapshot, folds = _load_backtest(
@@ -366,9 +391,35 @@ def run_analysis(
         data = _parse_or_error(result.content)
         agent_outputs[role] = _validate_role(data)
 
+    vision_result: dict | None = None
+    if vision is not None:
+        try:
+            vision_result = vision(db, normalized)
+        except Exception as exc:  # noqa: BLE001 - vision must never abort
+            logger.warning(
+                "Vision observation failed for %s: %s",
+                normalized,
+                type(exc).__name__,
+            )
+            vision_result = None
+
+    chart_analysis: str | None = None
+    if isinstance(vision_result, dict) and vision_result.get("status") in (
+        "ok",
+        "cached",
+    ):
+        summary = vision_result.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            chart_analysis = summary.strip()
+
     messages = [
         {"role": "system", "content": _SYNTHESIS_SYSTEM},
-        {"role": "user", "content": _synthesis_user(context, agent_outputs)},
+        {
+            "role": "user",
+            "content": _synthesis_user(
+                context, agent_outputs, chart_analysis
+            ),
+        },
     ]
     result = _chat(llm, messages)
     _accumulate_usage(usage, result.usage)
@@ -378,12 +429,24 @@ def run_analysis(
     thesis = _validate_thesis(data)
 
     evidence = _build_evidence(context, agent_outputs)
+    if isinstance(vision_result, dict):
+        item = vision_evidence(vision_result, normalized)
+        if item is not None:
+            seen = {
+                (entry.get("kind"), entry.get("ref"))
+                for entry in evidence
+                if isinstance(entry, dict)
+            }
+            if (item["kind"], item["ref"]) not in seen:
+                evidence.append(item)
+
     gate_status, gate_reasons = evaluate_thesis(
         thesis,
         evidence,
         context=context,
         agents=agent_outputs,
         backtest=gate_backtest,
+        vision_required=vision_required,
     )
     context_hash = _context_hash(context)
 
@@ -433,4 +496,8 @@ def run_analysis(
         stale=row.stale,
         backtest=backtest_snapshot,
         context_hash=context_hash,
+        cached=(
+            isinstance(vision_result, dict)
+            and vision_result.get("status") == "cached"
+        ),
     )

@@ -144,6 +144,13 @@ def _anchor_reasons(
     return reasons
 
 
+def _has_chart_vision(evidence: list[dict]) -> bool:
+    for item in evidence:
+        if isinstance(item, dict) and item.get("kind") == "chart_vision":
+            return True
+    return False
+
+
 def evaluate_thesis(
     thesis: dict,
     evidence: list[dict],
@@ -151,6 +158,7 @@ def evaluate_thesis(
     context: dict | None = None,
     agents: dict | None = None,
     backtest: dict | None = None,
+    vision_required: bool = False,
 ) -> tuple[str, list[str]]:
     """Return ``(gate_status, reasons)`` for a proposed thesis."""
     if not isinstance(evidence, list):
@@ -167,6 +175,10 @@ def evaluate_thesis(
 
     hard: list[str] = []
     soft: list[str] = []
+
+    # Only enforce vision when the caller says it is configured and required.
+    if vision_required and not _has_chart_vision(evidence):
+        hard.append("Falta visión del gráfico")
 
     confidence = _as_float(thesis.get("confidence"))
     if confidence is None or not 0 <= confidence <= 1:

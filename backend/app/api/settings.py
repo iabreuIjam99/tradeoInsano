@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -11,6 +11,7 @@ from app.models.user import User
 from app.services.audit import record_audit
 from app.services.secrets_store import SecretsStore
 from app.services.settings_status import llm_configured
+from app.vision.service import get_vision_settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -36,6 +37,22 @@ class TelegramConfigIn(BaseModel):
     token: str | None = None
     chat_id: int | str | None = None
     clear_token: bool = False
+
+
+class VisionConfigIn(BaseModel):
+    enabled: bool | None = None
+    provider: str | None = Field(default=None, max_length=40)
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+    max_images_per_cycle: int | None = Field(
+        default=None, ge=1, le=10
+    )
+    timeout_seconds: int | None = Field(default=None, ge=5, le=180)
+    supports_images: bool | None = None
+    gate_required: bool | None = None
+    cache_days: int | None = Field(default=None, ge=0, le=30)
 
 
 def _get_store(db: Session) -> SecretsStore:
@@ -91,6 +108,26 @@ def _telegram_response(store: SecretsStore) -> dict:
         "token_masked": _mask(token),
         "token_set": bool(token),
         "configured": bool(chat_id and token),
+    }
+
+
+def _vision_response(store: SecretsStore) -> dict:
+    """Return non-secret vision settings plus a masked key indicator."""
+    settings = get_vision_settings(store.db)
+    api_key = settings["api_key"]
+    return {
+        "enabled": settings["enabled"],
+        "provider": settings["provider"],
+        "base_url": settings["base_url"],
+        "model": settings["model"],
+        "max_images_per_cycle": settings["max_images_per_cycle"],
+        "timeout_seconds": settings["timeout_seconds"],
+        "supports_images": settings["supports_images"],
+        "gate_required": settings["gate_required"],
+        "cache_days": settings["cache_days"],
+        "api_key_masked": _mask(api_key),
+        "api_key_set": bool(api_key),
+        "configured": settings["configured"],
     }
 
 
@@ -189,6 +226,83 @@ def put_telegram_settings(
         detail={
             "chat_id": result["chat_id"],
             "token_present": bool(store.get("telegram.token")),
+        },
+    )
+    return result
+
+
+@router.get("/vision", response_model=dict)
+def get_vision_config(
+    h: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict:
+    return _vision_response(_get_store(db))
+
+
+@router.put("/vision", response_model=dict)
+def put_vision_config(
+    body: VisionConfigIn,
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    store = _get_store(db)
+
+    if body.provider is not None:
+        provider = body.provider.strip()
+        if provider:
+            store.set("vision.provider", provider)
+        else:
+            store.delete("vision.provider")
+
+    if body.base_url is not None:
+        base_url = body.base_url.strip()
+        if base_url:
+            _validate_base_url(base_url)
+            store.set("vision.base_url", base_url)
+        else:
+            store.delete("vision.base_url")
+
+    if body.model is not None:
+        model = body.model.strip()
+        if model:
+            store.set("vision.model", model)
+        else:
+            store.delete("vision.model")
+
+    if body.clear_api_key:
+        store.delete("vision.api_key")
+    elif body.api_key and body.api_key.strip():
+        store.set("vision.api_key", body.api_key.strip())
+
+    for name in ("enabled", "supports_images", "gate_required"):
+        value = getattr(body, name)
+        if value is not None:
+            store.set(f"vision.{name}", "1" if value else "0")
+
+    for name in (
+        "max_images_per_cycle",
+        "timeout_seconds",
+        "cache_days",
+    ):
+        value = getattr(body, name)
+        if value is not None:
+            store.set(f"vision.{name}", str(value))
+
+    result = _vision_response(store)
+    record_audit(
+        db,
+        actor=h.username,
+        action="settings.vision.updated",
+        detail={
+            "enabled": result["enabled"],
+            "provider": result["provider"],
+            "base_url": result["base_url"],
+            "model": result["model"],
+            "supports_images": result["supports_images"],
+            "gate_required": result["gate_required"],
+            "max_images_per_cycle": result["max_images_per_cycle"],
+            "timeout_seconds": result["timeout_seconds"],
+            "cache_days": result["cache_days"],
+            "api_key_present": result["api_key_set"],
         },
     )
     return result
