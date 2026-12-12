@@ -312,20 +312,48 @@ def _sanitize(reason: object, settings: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _cache_query(db: Session, symbol: str, as_of: str, image_hash: str):
+    return db.query(ChartObservation).filter(
+        ChartObservation.symbol == symbol,
+        ChartObservation.as_of == as_of,
+        ChartObservation.image_hash == image_hash,
+    )
+
+
 def _cache_get(
-    db: Session, image_hash: str, cache_days: int
+    db: Session,
+    symbol: str,
+    as_of: str,
+    image_hash: str,
+    cache_days: int,
 ) -> ChartObservation | None:
     if cache_days <= 0:
         return None
     cutoff = datetime.now(UTC) - timedelta(days=cache_days)
     return (
-        db.query(ChartObservation)
-        .filter(
-            ChartObservation.image_hash == image_hash,
-            ChartObservation.created_at >= cutoff,
-        )
+        _cache_query(db, symbol, as_of, image_hash)
+        .filter(ChartObservation.created_at >= cutoff)
         .first()
     )
+
+
+def _apply_cache_values(
+    row: ChartObservation,
+    *,
+    symbol: str,
+    as_of: str,
+    model: str,
+    summary: str,
+    observation: str,
+    usage: dict,
+) -> None:
+    row.symbol = symbol
+    row.as_of = as_of
+    row.model = model[:100]
+    row.summary = summary
+    row.observation = observation
+    row.usage_json = json.dumps(usage, ensure_ascii=False, sort_keys=True)
+    row.created_at = datetime.now(UTC)
 
 
 def _cache_store(
@@ -339,43 +367,45 @@ def _cache_store(
     observation: str,
     usage: dict,
 ) -> None:
-    """Insert or refresh the row for ``image_hash`` (upsert by unique key)."""
-    row = (
-        db.query(ChartObservation)
-        .filter(ChartObservation.image_hash == image_hash)
-        .first()
-    )
-    if row is None:
-        row = ChartObservation(image_hash=image_hash)
-        db.add(row)
-    row.symbol = symbol
-    row.as_of = as_of
-    row.model = model[:100]
-    row.summary = summary
-    row.observation = observation
-    row.usage_json = json.dumps(usage, ensure_ascii=False, sort_keys=True)
-    row.created_at = datetime.now(UTC)
+    """Insert or refresh the row for (symbol, as_of, image_hash).
+
+    The write runs inside a savepoint so a unique-constraint conflict only
+    rolls back the cache row, never the caller's uncommitted work.
+    """
     try:
-        db.commit()
-    except IntegrityError:
-        # Another writer stored the same image between the lookup and commit.
-        db.rollback()
-        row = (
-            db.query(ChartObservation)
-            .filter(ChartObservation.image_hash == image_hash)
-            .first()
-        )
-        if row is not None:
-            row.symbol = symbol
-            row.as_of = as_of
-            row.model = model[:100]
-            row.summary = summary
-            row.observation = observation
-            row.usage_json = json.dumps(
-                usage, ensure_ascii=False, sort_keys=True
+        with db.begin_nested():
+            row = _cache_query(db, symbol, as_of, image_hash).first()
+            if row is None:
+                row = ChartObservation(image_hash=image_hash)
+                db.add(row)
+            _apply_cache_values(
+                row,
+                symbol=symbol,
+                as_of=as_of,
+                model=model,
+                summary=summary,
+                observation=observation,
+                usage=usage,
             )
-            row.created_at = datetime.now(UTC)
-            db.commit()
+            db.flush()
+    except IntegrityError:
+        # Another writer stored the same logical key; refresh that row.
+        db.expire_all()
+        row = _cache_query(db, symbol, as_of, image_hash).first()
+        if row is None:
+            return
+        with db.begin_nested():
+            _apply_cache_values(
+                row,
+                symbol=symbol,
+                as_of=as_of,
+                model=model,
+                summary=summary,
+                observation=observation,
+                usage=usage,
+            )
+            db.flush()
+    db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -428,7 +458,13 @@ def observe_chart(
         as_of = _last_bar_date(db, normalized)
 
     image_hash = hashlib.sha256(image).hexdigest()
-    cached = _cache_get(db, image_hash, int(merged["cache_days"]))
+    cached = _cache_get(
+        db,
+        normalized,
+        as_of,
+        image_hash,
+        int(merged["cache_days"]),
+    )
     if cached is not None:
         return {
             "status": "cached",
@@ -499,8 +535,9 @@ def observe_chart(
                 usage=usage,
             )
         except SQLAlchemyError:
-            # A cache write must never turn a valid observation into a failure.
-            db.rollback()
+            # Best effort: the cache savepoint already rolled back its own
+            # write, so never roll back the caller's transaction here.
+            db.expire_all()
 
     return {
         "status": "ok",
@@ -585,8 +622,8 @@ class VisionSession:
                 settings=self._settings,
             )
 
-        image, _indicators, _as_of = _build_image(db, normalized)
-        if image is None:
+        image, _indicators, as_of = _build_image(db, normalized)
+        if image is None or as_of is None:
             self._stats["skipped"] += 1
             return {
                 "status": "skipped",
@@ -596,7 +633,13 @@ class VisionSession:
 
         image_hash = hashlib.sha256(image).hexdigest()
         has_cache = (
-            _cache_get(db, image_hash, int(self._settings["cache_days"]))
+            _cache_get(
+                db,
+                normalized,
+                as_of,
+                image_hash,
+                int(self._settings["cache_days"]),
+            )
             is not None
         )
         if has_cache:

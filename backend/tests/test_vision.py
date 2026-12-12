@@ -8,6 +8,7 @@ import zlib
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.analytics.charts import render_chart_png
 from app.analytics.indicators import compute_indicators
@@ -488,6 +489,72 @@ def test_observe_chart_cache_days_zero_disables_cache(
     assert second["status"] == "ok"
     assert fake_vision_client.calls == 2
     assert db_session.query(ChartObservation).count() == 0
+
+
+def test_cache_key_includes_symbol_for_identical_images(
+    db_session, png_bytes
+):
+    payload_aapl = {**VISION_PAYLOAD, "summary": "Lectura de AAPL"}
+    payload_msft = {**VISION_PAYLOAD, "summary": "Lectura de MSFT"}
+    fake = FakeVisionClient(
+        [
+            LLMResult(
+                content=json.dumps(payload_aapl), model="fake", usage={}
+            ),
+            LLMResult(
+                content=json.dumps(payload_msft), model="fake", usage={}
+            ),
+        ]
+    )
+
+    first = observe_chart(
+        db_session, "AAPL", fake, settings=SETTINGS, image=png_bytes
+    )
+    second = observe_chart(
+        db_session, "MSFT", fake, settings=SETTINGS, image=png_bytes
+    )
+
+    assert first["status"] == "ok"
+    assert second["status"] == "ok"
+    assert first["summary"] == "Lectura de AAPL"
+    assert second["summary"] == "Lectura de MSFT"
+    assert fake.calls == 2
+    rows = db_session.query(ChartObservation).all()
+    assert len(rows) == 2
+    assert {row.symbol for row in rows} == {"AAPL", "MSFT"}
+
+
+def test_cache_write_failure_keeps_caller_transaction(
+    db_session, fake_vision_client, png_bytes, monkeypatch
+):
+    pending = Bar(
+        symbol="PEND",
+        date=date(2024, 1, 1),
+        open=1.0,
+        high=1.0,
+        low=1.0,
+        close=1.0,
+        volume=1,
+    )
+    db_session.add(pending)
+
+    def fail_cache(*args, **kwargs):
+        raise SQLAlchemyError("cache down")
+
+    monkeypatch.setattr(
+        "app.vision.service._cache_store", fail_cache
+    )
+
+    result = observe_chart(
+        db_session,
+        "AAPL",
+        fake_vision_client,
+        settings=SETTINGS,
+        image=png_bytes,
+    )
+
+    assert result["status"] == "ok"
+    assert pending in db_session.new
 
 
 def test_observe_chart_expired_cache_is_refreshed(
