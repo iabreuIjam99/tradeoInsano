@@ -16,6 +16,7 @@ from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
 from app.portfolio.service import mark_and_close, open_position
 from app.services.scheduler import run_daily_cycle
+from app.services.secrets_store import SecretsStore
 
 TECHNICAL = {
     "stance": "bullish",
@@ -221,6 +222,8 @@ def test_cycle_closes_stop_and_prevents_duplicate_signal(
         == 0
     )
 
+    # This test is about a second real analysis (not the Task 11 cache).
+    SecretsStore(db_session).set("analysis.cache_days", "0")
     again = run_daily_cycle(
         db_session, llm=fake, notifier=notifier
     )

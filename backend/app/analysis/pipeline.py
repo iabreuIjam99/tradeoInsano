@@ -7,12 +7,15 @@ import json
 import logging
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func
 
 from app.analysis.context import build_context
 from app.analysis.gate import evaluate_thesis
 from app.analysis.prompts import ROLE_PROMPTS
 from app.llm.client import LLMError
+from app.llm.usage import get_analysis_settings
 from app.models.backtest import BacktestRun
 from app.models.thesis import Thesis
 from app.vision.service import vision_evidence
@@ -345,6 +348,79 @@ def _load_backtest(
     return row, snapshot, folds
 
 
+def _find_cached_thesis(
+    db, symbol: str, context_hash: str, cache_days: int
+) -> Thesis | None:
+    """Return the newest thesis for the same symbol/context inside the window."""
+    if cache_days <= 0:
+        return None
+    cutoff = datetime.now(UTC) - timedelta(days=cache_days)
+    return (
+        db.query(Thesis)
+        .filter(
+            func.upper(Thesis.symbol) == symbol,
+            Thesis.context_hash == context_hash,
+            Thesis.created_at >= cutoff,
+        )
+        .order_by(Thesis.created_at.desc(), Thesis.id.desc())
+        .first()
+    )
+
+
+def _result_from_row(
+    row: Thesis,
+    *,
+    usage: dict | None = None,
+    cached: bool = False,
+) -> ThesisResult:
+    """Rebuild a ThesisResult from a persisted row without any provider call."""
+    if usage is None:
+        usage = {key: 0 for key in _USAGE_KEYS}
+        _accumulate_usage(usage, _json_obj(row.usage_json))
+    backtest = (
+        _json_obj(row.backtest_metrics_json)
+        if row.backtest_metrics_json
+        else None
+    )
+    return ThesisResult(
+        thesis={
+            "action": row.action,
+            "confidence": float(row.confidence),
+            "entry": float(row.entry),
+            "stop": float(row.stop),
+            "target": float(row.target),
+            "horizon_days": int(row.horizon_days),
+            "thesis": row.thesis_text,
+            "risks": [
+                item
+                for item in _json_list(row.risks_json)
+                if isinstance(item, str)
+            ],
+        },
+        evidence=[
+            item
+            for item in _json_list(row.evidence_json)
+            if isinstance(item, dict)
+        ],
+        gate_status=row.gate_status,
+        gate_reasons=[
+            item
+            for item in _json_list(row.gate_reasons_json)
+            if isinstance(item, str)
+        ],
+        agent_outputs=_json_obj(row.agent_outputs_json),
+        usage=usage,
+        model=row.model or "",
+        thesis_id=row.id,
+        created_at=row.created_at,
+        as_of=row.as_of,
+        stale=row.stale,
+        backtest=backtest,
+        context_hash=row.context_hash or "",
+        cached=cached,
+    )
+
+
 def run_analysis(
     db,
     symbol: str,
@@ -362,6 +438,7 @@ def run_analysis(
 
     context = build_context(db, symbol)
     normalized = str(context["symbol"])
+    context_hash = _context_hash(context)
     backtest_row, backtest_snapshot, folds = _load_backtest(
         db, normalized, backtest_run_id
     )
@@ -370,6 +447,20 @@ def run_analysis(
         if backtest_snapshot is None
         else {**backtest_snapshot, "folds": folds}
     )
+
+    # Analysis cache: reuse a stored thesis for the same context without any
+    # LLM or vision call. A vision cache hit never sets ``cached``. Running
+    # after the backtest lookup keeps explicit backtest validation intact.
+    cache_days = get_analysis_settings(db)["cache_days"]
+    cached_row = _find_cached_thesis(
+        db, normalized, context_hash, cache_days
+    )
+    if cached_row is not None:
+        return _result_from_row(
+            cached_row,
+            usage={key: 0 for key in _USAGE_KEYS},
+            cached=True,
+        )
 
     usage = {key: 0 for key in _USAGE_KEYS}
     model = ""
@@ -448,7 +539,6 @@ def run_analysis(
         backtest=gate_backtest,
         vision_required=vision_required,
     )
-    context_hash = _context_hash(context)
 
     row = Thesis(
         symbol=normalized,

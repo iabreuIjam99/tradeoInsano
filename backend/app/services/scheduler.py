@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from datetime import UTC, datetime
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -23,6 +25,12 @@ from app.core.config import settings
 from app.core.timeutils import today_local
 from app.data.market import sync_watchlist
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
+from app.llm.usage import (
+    get_analysis_settings,
+    get_llm_cost_settings,
+    usage_cost,
+    usage_totals,
+)
 from app.mission.service import mission_universe
 from app.models.paper import PaperPosition
 from app.models.thesis import Thesis
@@ -42,6 +50,7 @@ logger = logging.getLogger(__name__)
 DAILY_CYCLE_JOB_ID = "daily_cycle"
 _MAX_SYMBOLS = 5
 _UNSET = object()
+_USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 # Shared by the scheduled job and the manual endpoint so two cycles can never
 # overlap in the same backend process.
@@ -53,6 +62,87 @@ def _safe_error(exc: Exception) -> str:
     if isinstance(exc, (LLMError, AnalysisError, ContextError)):
         return str(exc) or type(exc).__name__
     return "unexpected error"
+
+
+def _zero_usage() -> dict:
+    return {key: 0 for key in _USAGE_KEYS}
+
+
+def _add_usage(total: dict, usage: object) -> None:
+    """Accumulate a ThesisResult usage dict, ignoring unsafe values."""
+    if not isinstance(usage, dict):
+        return
+    for key in _USAGE_KEYS:
+        value = usage.get(key)
+        if isinstance(value, bool):
+            continue
+        try:
+            number = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number) and number >= 0:
+            total[key] += int(number)
+
+
+def _elapsed_ms(started_at: datetime) -> int:
+    return max(0, int((datetime.now(UTC) - started_at).total_seconds() * 1000))
+
+
+def _finalize_summary(
+    summary: dict,
+    *,
+    cycle_id: str,
+    started_at: datetime,
+    usage: dict,
+    cost_settings: dict,
+) -> dict:
+    """Attach cycle identity, duration, usage and optional cost in place."""
+    summary["cycle_id"] = cycle_id
+    summary["duration_ms"] = _elapsed_ms(started_at)
+    summary["usage"] = dict(usage)
+    summary["cost"] = usage_cost(
+        usage,
+        cost_settings.get("price_input_per_1k", 0.0),
+        cost_settings.get("price_output_per_1k", 0.0),
+    )
+    return summary
+
+
+def _finished_detail(
+    summary: dict,
+    *,
+    cycle_id: str,
+    ran_at: str,
+    started_at: datetime,
+    usage: dict,
+    cost_settings: dict,
+    actor: str,
+) -> dict:
+    """Build the cycle.finished audit detail from the run summary."""
+    symbols = [
+        str(item.get("symbol"))
+        for item in summary.get("symbols") or []
+        if isinstance(item, dict) and item.get("symbol")
+    ]
+    return {
+        "cycle_id": cycle_id,
+        "ran_at": ran_at,
+        "duration_ms": _elapsed_ms(started_at),
+        "trigger": summary.get("trigger"),
+        "status": summary.get("status") or "completed",
+        "analyzed": int(summary.get("analyzed") or 0),
+        "errors": int(summary.get("errors") or 0),
+        "symbols": symbols,
+        "usage": dict(usage),
+        "cost": usage_cost(
+            usage,
+            cost_settings.get("price_input_per_1k", 0.0),
+            cost_settings.get("price_output_per_1k", 0.0),
+        ),
+        "vision": summary.get("vision") or _zero_vision_summary(),
+        "actor": actor,
+        "reason": summary.get("reason"),
+    }
 
 
 def _zero_vision_summary(reason: str | None = None) -> dict:
@@ -189,8 +279,12 @@ def _analyze_symbols(
     notifier,
     price_errors: list[str] | None = None,
     vision=None,
+    usage_total: dict | None = None,
 ) -> dict:
-    symbols = _analysis_symbols(db)
+    settings = get_analysis_settings(db)
+    symbols = _analysis_symbols(
+        db, limit=settings["symbols_per_cycle"]
+    )
 
     vision_active = vision is not None and bool(
         vision.stats.get("configured")
@@ -227,6 +321,8 @@ def _analyze_symbols(
                 vision=observe if vision_active else None,
                 vision_required=vision_required,
             )
+            if usage_total is not None:
+                _add_usage(usage_total, thesis.usage)
             row = db.get(Thesis, thesis.thesis_id)
             processed = process_thesis(db, row, notifier=notifier)
             signal = processed["signal"]
@@ -331,6 +427,7 @@ def _run_symbols(
     notifier,
     price_errors,
     vision,
+    usage_total: dict | None = None,
 ) -> dict:
     """Build (or reuse) one vision session per cycle and close it if owned."""
     owns_vision = vision is None
@@ -346,10 +443,34 @@ def _run_symbols(
             notifier=notifier,
             price_errors=price_errors,
             vision=session,
+            usage_total=usage_total,
         )
     finally:
         if owns_vision:
             session.close()
+
+
+def _skip_cycle(
+    db: Session,
+    *,
+    actor: str,
+    ran_at: str,
+    trigger: str,
+    reason: str,
+    price_errors: list[str],
+) -> dict:
+    """Record cycle.skipped and return the matching summary."""
+    detail = {"ran_at": ran_at, "trigger": trigger, "reason": reason}
+    record_audit(db, actor=actor, action="cycle.skipped", detail=detail)
+    return {
+        **detail,
+        "status": "skipped",
+        "symbols": [],
+        "analyzed": 0,
+        "errors": 0,
+        "price_errors": price_errors,
+        "vision": _zero_vision_summary(),
+    }
 
 
 def run_daily_cycle(
@@ -365,62 +486,90 @@ def run_daily_cycle(
     ``vision`` may be an injected VisionSession-like object (tests); when it
     is omitted the cycle builds and owns one for the whole run.
     """
-    ran_at = datetime.now(UTC).isoformat()
-    sync_results = _sync_watchlist_safe(db)
-    _closed, price_errors = _mark_positions(db)
+    cycle_id = uuid4().hex
+    started_at = datetime.now(UTC)
+    ran_at = started_at.isoformat()
+    usage = _zero_usage()
+    cost_settings = {
+        "price_input_per_1k": 0.0,
+        "price_output_per_1k": 0.0,
+        "daily_token_limit": 0,
+    }
+    summary: dict = {
+        "ran_at": ran_at,
+        "status": "failed",
+        "trigger": trigger,
+        "symbols": [],
+        "analyzed": 0,
+        "errors": 0,
+        "price_errors": [],
+        "vision": _zero_vision_summary(),
+    }
+    record_audit(
+        db,
+        actor=actor,
+        action="cycle.started",
+        detail={
+            "cycle_id": cycle_id,
+            "ran_at": ran_at,
+            "trigger": trigger,
+            "actor": actor,
+        },
+    )
 
     owns_notifier = notifier is _UNSET
-    if owns_notifier:
-        notifier = TelegramNotifier.from_settings(db)
-
+    active_notifier = None
     try:
+        sync_results = _sync_watchlist_safe(db)
+        _closed, price_errors = _mark_positions(db)
+        summary["price_errors"] = price_errors
+
+        if owns_notifier:
+            active_notifier = TelegramNotifier.from_settings(db)
+        else:
+            active_notifier = notifier
+
         try:
-            retry_pending_notifications(db, notifier)
+            retry_pending_notifications(db, active_notifier)
         except Exception:  # noqa: BLE001 - retry must not abort
             db.rollback()
             logger.warning(
                 "Could not retry pending notifications", exc_info=True
             )
 
+        cost_settings = get_llm_cost_settings(db)
+        limit = cost_settings["daily_token_limit"]
         if not get_alert_settings(db)["analysis_enabled"]:
-            detail = {
-                "ran_at": ran_at,
-                "trigger": trigger,
-                "reason": "analysis_disabled",
-            }
-            record_audit(
-                db, actor=actor, action="cycle.skipped", detail=detail
+            summary = _skip_cycle(
+                db,
+                actor=actor,
+                ran_at=ran_at,
+                trigger=trigger,
+                reason="analysis_disabled",
+                price_errors=price_errors,
             )
-            summary = {
-                **detail,
-                "status": "skipped",
-                "symbols": [],
-                "analyzed": 0,
-                "errors": 0,
-                "price_errors": price_errors,
-                "vision": _zero_vision_summary(),
-            }
+        elif limit > 0 and usage_totals(db)["total_tokens"] >= limit:
+            # Budget exhausted before analysis: no LLM and no vision calls.
+            summary = _skip_cycle(
+                db,
+                actor=actor,
+                ran_at=ran_at,
+                trigger=trigger,
+                reason="daily_token_limit",
+                price_errors=price_errors,
+            )
         elif llm is None:
             try:
                 client = LLMClient.from_settings(db)
             except LLMNotConfigured:
-                detail = {
-                    "ran_at": ran_at,
-                    "trigger": trigger,
-                    "reason": "llm_not_configured",
-                }
-                record_audit(
-                    db, actor=actor, action="cycle.skipped", detail=detail
+                summary = _skip_cycle(
+                    db,
+                    actor=actor,
+                    ran_at=ran_at,
+                    trigger=trigger,
+                    reason="llm_not_configured",
+                    price_errors=price_errors,
                 )
-                summary = {
-                    **detail,
-                    "status": "skipped",
-                    "symbols": [],
-                    "analyzed": 0,
-                    "errors": 0,
-                    "price_errors": price_errors,
-                    "vision": _zero_vision_summary(),
-                }
             else:
                 with client as active:
                     summary = _run_symbols(
@@ -430,9 +579,10 @@ def run_daily_cycle(
                         trigger=trigger,
                         ran_at=ran_at,
                         sync_results=sync_results,
-                        notifier=notifier,
+                        notifier=active_notifier,
                         price_errors=price_errors,
                         vision=vision,
+                        usage_total=usage,
                     )
         else:
             summary = _run_symbols(
@@ -442,16 +592,55 @@ def run_daily_cycle(
                 trigger=trigger,
                 ran_at=ran_at,
                 sync_results=sync_results,
-                notifier=notifier,
+                notifier=active_notifier,
                 price_errors=price_errors,
                 vision=vision,
+                usage_total=usage,
             )
 
-        _generate_cycle_reports(db, actor, notifier)
+        _generate_cycle_reports(db, actor, active_notifier)
         return summary
+    except Exception:
+        summary["status"] = "failed"
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001 - never mask the original failure
+            logger.warning("Could not roll back the failed cycle")
+        raise
     finally:
-        if owns_notifier and notifier is not None:
-            notifier.close()
+        if owns_notifier and active_notifier is not None:
+            try:
+                active_notifier.close()
+            except Exception:  # noqa: BLE001 - closing must not mask errors
+                logger.warning("Could not close the notifier", exc_info=True)
+        _finalize_summary(
+            summary,
+            cycle_id=cycle_id,
+            started_at=started_at,
+            usage=usage,
+            cost_settings=cost_settings,
+        )
+        try:
+            record_audit(
+                db,
+                actor=actor,
+                action="cycle.finished",
+                detail=_finished_detail(
+                    summary,
+                    cycle_id=cycle_id,
+                    ran_at=ran_at,
+                    started_at=started_at,
+                    usage=usage,
+                    cost_settings=cost_settings,
+                    actor=actor,
+                ),
+            )
+        except Exception:  # noqa: BLE001 - finished audit is best effort
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001 - never mask the result
+                logger.warning("Could not roll back the audit failure")
+            logger.warning("Could not record cycle.finished", exc_info=True)
 
 
 
