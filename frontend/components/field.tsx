@@ -13,6 +13,9 @@ export interface FieldProps {
   helper?: string;
   error?: string;
   list?: string;
+  min?: number | string;
+  max?: number | string;
+  step?: number | string;
 }
 
 export function Field({
@@ -28,6 +31,9 @@ export function Field({
   helper,
   error,
   list,
+  min,
+  max,
+  step,
 }: FieldProps) {
   const showSecret = secret && value.length > 0;
   const errorId = `${id}-error`;
@@ -48,6 +54,9 @@ export function Field({
         disabled={disabled}
         placeholder={showSecret ? "••••" : placeholder}
         list={list}
+        min={min}
+        max={max}
+        step={step}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className="w-full rounded-lg border border-tradeo-border bg-tradeo-bg text-tradeo-text placeholder-tradeo-muted/70 text-sm px-3 py-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent transition-colors disabled:opacity-60 disabled:cursor-not-allowed"

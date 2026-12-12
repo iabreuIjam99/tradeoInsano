@@ -9,7 +9,7 @@ from the reference capital and the selected percentages.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -34,6 +34,8 @@ _STOP_LOSS_PCT = 0.08
 
 class MissionIn(BaseModel):
     """Partial mission payload; omitted fields are merged, not overwritten."""
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str | None = None
     reference_capital: float | None = None

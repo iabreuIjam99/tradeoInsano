@@ -816,3 +816,28 @@ def test_put_records_audit_without_secrets(client, db):
     assert "secret" not in raw
     assert "token" not in raw
     assert "api_key" not in raw
+
+
+def test_put_rejects_read_only_field_and_preserves_mission(client):
+    headers = auth_headers(client)
+    created = client.put(
+        "/api/mission",
+        headers=headers,
+        json={
+            "name": "Original",
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+        },
+    ).json()["mission"]
+    assert created is not None
+
+    response = client.put(
+        "/api/mission",
+        headers=headers,
+        json={"risk_per_trade_pct": 0.05},
+    )
+
+    assert response.status_code == 422
+    unchanged = client.get("/api/mission", headers=headers).json()["mission"]
+    assert unchanged == created
+    assert unchanged["risk_per_trade_pct"] == pytest.approx(0.01)

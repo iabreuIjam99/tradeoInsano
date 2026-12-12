@@ -287,7 +287,15 @@ export default function MissionPage() {
 
   const isNew = data.mission === null;
   const limits = data.limits;
-  const universeEmpty = data.universe.length === 0;
+  // Show the union of the watchlist and the saved universe so a symbol later
+  // removed from the watchlist is still visible and can be unchecked.
+  const universeSymbols = Array.from(
+    new Set([...data.universe, ...form.universe]),
+  ).sort();
+  const staleSymbols = form.universe.filter(
+    (symbol) => !data.universe.includes(symbol),
+  );
+  const universeEmpty = universeSymbols.length === 0;
 
   return (
     <div className="space-y-6">
@@ -344,6 +352,8 @@ export default function MissionPage() {
               type="number"
               value={form.referenceCapital}
               onChange={(value) => setField("referenceCapital", value)}
+              min={0.01}
+              step="any"
               helper="Solo siembra una cuenta de papel nueva."
             />
             <div className="space-y-1.5">
@@ -379,6 +389,9 @@ export default function MissionPage() {
               type="number"
               value={form.maxPositionPct}
               onChange={(value) => setField("maxPositionPct", value)}
+              min={0.01}
+              max={100}
+              step="any"
               helper="Entre 0 y 100 % del capital."
             />
             <Field
@@ -388,6 +401,9 @@ export default function MissionPage() {
               type="number"
               value={form.maxDailyLossPct}
               onChange={(value) => setField("maxDailyLossPct", value)}
+              min={0.01}
+              max={100}
+              step="any"
               helper="Entre 0 y 100 % del capital."
             />
             <Field
@@ -397,6 +413,9 @@ export default function MissionPage() {
               type="number"
               value={form.maxPositions}
               onChange={(value) => setField("maxPositions", value)}
+              min={1}
+              max={20}
+              step={1}
               helper="Entero entre 1 y 20."
             />
           </div>
@@ -409,6 +428,13 @@ export default function MissionPage() {
               Sin selección = toda la watchlist. Solo se analizan los símbolos
               marcados.
             </p>
+            {staleSymbols.length > 0 && (
+              <p className="text-sm text-amber-400" role="alert">
+                El universo guardado incluye símbolos que ya no están en la
+                watchlist ({staleSymbols.join(", ")}). Desmárcalos para poder
+                guardar.
+              </p>
+            )}
             {universeEmpty ? (
               <p className="text-sm text-amber-400" role="status">
                 La watchlist está vacía. Agrega símbolos en Mercado para poder
@@ -419,20 +445,28 @@ export default function MissionPage() {
                 className="grid gap-2 sm:grid-cols-3"
                 aria-describedby="mission-universe-helper"
               >
-                {data.universe.map((symbol) => (
-                  <label
-                    key={symbol}
-                    className="flex items-center gap-2 text-sm text-tradeo-text"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.universe.includes(symbol)}
-                      onChange={() => toggleSymbol(symbol)}
-                      className="h-4 w-4 rounded border-tradeo-border bg-tradeo-bg accent-tradeo-accent"
-                    />
-                    {symbol}
-                  </label>
-                ))}
+                {universeSymbols.map((symbol) => {
+                  const stale = !data.universe.includes(symbol);
+                  return (
+                    <label
+                      key={symbol}
+                      className={`flex items-center gap-2 text-sm ${stale ? "text-amber-300" : "text-tradeo-text"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={form.universe.includes(symbol)}
+                        onChange={() => toggleSymbol(symbol)}
+                        className="h-4 w-4 rounded border-tradeo-border bg-tradeo-bg accent-tradeo-accent"
+                      />
+                      {symbol}
+                      {stale && (
+                        <span className="text-[10px] text-amber-400">
+                          ya no está en la watchlist
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
               </div>
             )}
           </fieldset>
