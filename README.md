@@ -90,18 +90,26 @@ $env:TRADEO_ENABLE_SCHEDULER = "0"
 
 ## Proceso único y coordinación
 
-TradeoInsano está diseñado para **un solo proceso de backend**. Los locks que
-serializan cartera, señales, notificaciones y ciclos son intra-proceso: no
-coordinan dos instancias del backend ni el CLI con la API.
+TradeoInsano está diseñado para **un solo proceso de backend** y **un solo
+usuario**. Los locks en memoria serializan operaciones dentro del proceso y los
+lockfiles de `<data_dir>/locks/` coordinan el ciclo diario, el reset de cartera y
+la generación de reportes entre la API y el CLI (u otro proceso que use el mismo
+`data_dir`):
 
-- No ejecutes dos backends apuntando a la misma base de datos.
-- No lances el CLI de reportes (`python -m app.reports.cli`) y la API a la vez
-  si necesitas coordinación estricta; deja que el scheduler o la API generen el
-  reporte.
+- Si el ciclo está ocupado, `POST /api/scheduler/run-now` responde **409** y el
+  scheduler omite su ejecución sin caerse.
+- Si la cartera está ocupada, `POST /api/portfolio/reset` responde **409**.
+- Si los reportes están ocupados, `POST /api/reports/{kind}` responde **409** y
+  `python -m app.reports.cli` termina con código 1 y un mensaje claro.
+
+El lock coordina CLI y API; **no habilita multi-usuario ni varios backends
+concurrentes**. No ejecutes dos procesos de backend apuntando a la misma base de
+datos.
+
 - El **reset** de la cartera borra posiciones, snapshots de equity y reportes
   (las señales y alertas se conservan). No hay deshacer.
-- Deuda diferida a F6/QA: coordinación multi-proceso, tests E2E de frontend,
-  CSP, logout con revocación y allowlist de URLs.
+- Deuda diferida a F6/QA: tests E2E de frontend, CSP, logout con revocación y
+  allowlist de URLs.
 
 ## Dependencias
 

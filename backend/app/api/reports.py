@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.core.locks import LockBusy
 from app.models.report import Report
 from app.models.user import User
 from app.reports.csv_export import export_signals_csv, export_trades_csv
@@ -100,7 +101,13 @@ def create_report(
             detail="kind must be 'daily' or 'weekly'",
         )
     send = bool(body.send) if body is not None else False
-    report = generate_report(db, kind, send=send)
+    try:
+        report = generate_report(db, kind, send=send)
+    except LockBusy as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Ya hay una generación de reportes en curso",
+        ) from exc
     created = bool(getattr(report, "_was_created", False))
     detail = report_to_dict(report, created=created)
     record_audit(

@@ -12,6 +12,7 @@ from datetime import date
 
 from app.alerts.telegram import TelegramNotifier
 from app.core.db import SessionLocal, init_db
+from app.core.locks import LockBusy
 from app.core.timeutils import today_local
 from app.reports.engine import generate_report
 from app.services.audit import record_audit
@@ -94,6 +95,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"| id {report.id}"
             )
             return 0
+        except LockBusy:
+            print(
+                "Error: ya hay una generación de reportes en curso "
+                "(otro proceso tiene el lock); intenta de nuevo.",
+                file=sys.stderr,
+            )
+            return 1
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(
                 f"Error generando el reporte: {exc}", file=sys.stderr

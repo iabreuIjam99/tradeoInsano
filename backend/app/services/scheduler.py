@@ -21,7 +21,9 @@ from app.alerts.service import (
 from app.alerts.telegram import TelegramNotifier
 from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
+from app.core import locks
 from app.core.config import settings
+from app.core.locks import LockBusy
 from app.core.timeutils import today_local
 from app.data.market import sync_watchlist
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
@@ -499,6 +501,31 @@ def run_daily_cycle(
     notifier=_UNSET,
     vision=None,
 ) -> dict:
+    """Run the daily cycle under the cross-process ``cycle`` lock.
+
+    Raises :class:`LockBusy` when another process (API or CLI) already holds
+    the cycle lock; the intra-process ``cycle_lock`` still serialises threads.
+    """
+    with locks.file_lock("cycle", timeout=0.0):
+        return _run_cycle(
+            db,
+            actor=actor,
+            trigger=trigger,
+            llm=llm,
+            notifier=notifier,
+            vision=vision,
+        )
+
+
+def _run_cycle(
+    db: Session,
+    *,
+    actor: str,
+    trigger: str,
+    llm,
+    notifier,
+    vision,
+) -> dict:
     """Mark paper positions, sync, analyze and process the configured symbols.
 
     ``vision`` may be an injected VisionSession-like object (tests); when it
@@ -675,6 +702,11 @@ def _scheduled_cycle() -> None:
         db = SessionLocal()
         try:
             run_daily_cycle(db, actor="scheduler", trigger="scheduled")
+        except LockBusy:
+            logger.warning(
+                "Skipping scheduled cycle: another process holds the "
+                "cycle lock"
+            )
         except Exception:  # noqa: BLE001 - a failed cycle must not kill the scheduler
             logger.exception("Scheduled daily cycle failed")
         finally:

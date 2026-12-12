@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.core.config import settings
+from app.core.locks import LockBusy
 from app.models.audit import AuditEvent
 from app.models.notification import Notification
 from app.models.user import User
@@ -156,5 +157,9 @@ def run_now(
         raise HTTPException(status_code=409, detail="A cycle is already running")
     try:
         return run_daily_cycle(db, actor=h.username, trigger="manual")
+    except LockBusy as exc:
+        raise HTTPException(
+            status_code=409, detail="A cycle is already running"
+        ) from exc
     finally:
         cycle_lock.release()

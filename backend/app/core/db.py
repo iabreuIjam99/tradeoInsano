@@ -7,7 +7,11 @@ _is_sqlite = settings.database_url.startswith("sqlite")
 
 engine = create_engine(
     settings.database_url,
-    connect_args={"check_same_thread": False} if _is_sqlite else {},
+    connect_args=(
+        {"check_same_thread": False, "timeout": 30}
+        if _is_sqlite
+        else {}
+    ),
 )
 
 if _is_sqlite:

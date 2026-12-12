@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 _TMP = Path(tempfile.mkdtemp(prefix="tradeo-test-"))
 os.environ["TRADEO_DATABASE_URL"] = f"sqlite:///{(_TMP / 'test.db').as_posix()}"
+os.environ["TRADEO_DATA_DIR"] = str(_TMP / "data")
 os.environ["TRADEO_KEYS_DIR"] = str(_TMP / "keys")
 os.environ["TRADEO_ENABLE_SCHEDULER"] = "0"
 

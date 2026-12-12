@@ -13,6 +13,7 @@ from functools import wraps
 
 from sqlalchemy.exc import IntegrityError
 
+from app.core import locks
 from app.core.timeutils import today_local
 from app.mission.service import mission_settings
 from app.models.bar import Bar
@@ -514,10 +515,20 @@ def portfolio_snapshot(
 
 @_serialized
 def reset_portfolio(db, initial_cash: float) -> PaperAccount:
-    """Delete every paper position and reset the singleton account cash."""
+    """Delete every paper position and reset the singleton account cash.
+
+    Validates the cash value first, then takes the cross-process
+    ``portfolio`` lock so a CLI/API reset cannot interleave with another
+    process. Raises :class:`LockBusy` when the lock is already held.
+    """
     value = _finite_number(initial_cash)
     if value is None or value <= 0:
         raise ValueError("initial_cash must be finite and > 0")
+    with locks.file_lock("portfolio", timeout=0.0):
+        return _reset_portfolio_locked(db, value)
+
+
+def _reset_portfolio_locked(db, value: float) -> PaperAccount:
     account = get_account(db)
     db.query(PaperPosition).delete()
     db.query(EquitySnapshot).delete()

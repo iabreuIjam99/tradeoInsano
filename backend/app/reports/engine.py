@@ -12,6 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.alerts.telegram import TelegramNotifier
+from app.core import locks
 from app.core.timeutils import local_day_range_utc, today_local
 from app.models.bar import Bar
 from app.models.notification import Notification
@@ -282,8 +283,31 @@ def generate_report(
     send: bool = False,
     notifier=None,
 ) -> Report:
+    """Generate (or return) a report under the cross-process lock.
+
+    Raises :class:`LockBusy` when another process is already generating
+    reports; existing reports remain immutable and are returned unchanged.
+    """
     if kind not in _KINDS:
         raise ValueError("kind must be 'daily' or 'weekly'")
+    with locks.file_lock("reports", timeout=0.0):
+        return _generate_report_locked(
+            db,
+            kind,
+            as_of=as_of,
+            send=send,
+            notifier=notifier,
+        )
+
+
+def _generate_report_locked(
+    db,
+    kind: str,
+    *,
+    as_of: date | None,
+    send: bool,
+    notifier,
+) -> Report:
     end = as_of or today_local()
     start = end if kind == "daily" else end - timedelta(days=6)
 
