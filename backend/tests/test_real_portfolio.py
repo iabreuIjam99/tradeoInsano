@@ -641,48 +641,53 @@ def test_real_audit_detail_has_no_notes(client, db):
     assert all(secret_note not in detail for detail in actions.values())
 
 
-def _registered_routes(app):
-    """Yield ``(path, methods)`` for every effective route in ``app``.
-
-    FastAPI 0.167 keeps included routers lazily, so walk their resolved
-    candidates when present; older versions expose plain routes.
-    """
-
-    def walk(routes):
-        for route in routes:
-            candidates = getattr(route, "effective_candidates", None)
-            if callable(candidates):
-                yield from walk(candidates())
-            elif getattr(route, "path", None):
-                yield route.path, set(route.methods or ())
-
-    return list(walk(app.routes))
-
-
 def test_real_router_has_no_trading_routes(client):
-    routes = [
-        (path, methods)
-        for path, methods in _registered_routes(client.app)
-        if path.startswith("/api/real-portfolio")
-    ]
+    """Route safety via the public OpenAPI schema (no FastAPI internals).
 
-    assert {path for path, _ in routes} == {
+    Every real-portfolio path must expose only read/create/update/delete
+    operations; nothing can submit an order or reach a broker.
+    """
+    paths = client.app.openapi()["paths"]
+    real_paths = {
+        path: operations
+        for path, operations in paths.items()
+        if path.startswith("/api/real-portfolio")
+    }
+
+    assert set(real_paths) == {
         "/api/real-portfolio",
         "/api/real-portfolio/import",
         "/api/real-portfolio/{position_id}",
     }
-    for path, methods in routes:
+    for path, operations in real_paths.items():
+        assert set(operations) <= {"get", "post", "put", "delete"}, (
+            path,
+            operations,
+        )
+    assert set(real_paths["/api/real-portfolio"]) == {"get", "post"}
+    assert set(real_paths["/api/real-portfolio/import"]) == {"post"}
+    assert set(real_paths["/api/real-portfolio/{position_id}"]) == {
+        "put",
+        "delete",
+    }
+
+
+def test_openapi_has_no_order_trade_execute_or_broker_route(client):
+    """No app route can trade, execute, place an order or reach a broker.
+
+    ``/api/export/*`` are read-only GET CSV exports of paper activity, not
+    order routes, so they are excluded (and pinned to GET so the exclusion
+    cannot hide a write endpoint).
+    """
+    paths = client.app.openapi()["paths"]
+
+    for path, operations in paths.items():
         lowered = path.lower()
+        if path.startswith("/api/export/"):
+            assert set(operations) <= {"get"}, (path, operations)
+            continue
         for word in ("order", "trade", "execute", "broker"):
             assert word not in lowered, path
-        assert methods <= {"GET", "POST", "PUT", "DELETE"}, (path, methods)
-    assert {method for _, methods in routes for method in methods} == {
-        "GET",
-        "POST",
-        "PUT",
-        "DELETE",
-    }
-    assert dict(routes)["/api/real-portfolio/import"] == {"POST"}
 
 
 def test_app_imports_no_broker_or_order_module():
