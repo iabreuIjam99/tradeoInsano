@@ -1,9 +1,13 @@
 import base64
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
-from app.api.market import get_provider
+import pytest
+
+from app.api.market import get_provider, safe_http_url
 from app.data.yahoo import YahooError
 from app.models.bar import Bar
+from app.models.instrument import Instrument
+from app.models.news import NewsItem
 
 
 def auth_headers(client) -> dict:
@@ -186,3 +190,66 @@ def test_sync_with_fake_provider(client):
     status = client.get("/api/market/status", headers=headers).json()
     assert status["last_sync_at"] is not None
     assert status["watchlist_count"] == 12
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "ftp://example.com/file",
+        "//example.com/path",
+        "/relative/path",
+        "relative/path",
+        "http://user:pass@example.com/path",
+        "http://example.com:not-a-port/path",
+        "   ",
+    ],
+)
+def test_news_rejects_unsafe_links(client, db, unsafe):
+    headers = auth_headers(client)
+    db.add(Instrument(symbol="AAPL", name="Apple Inc.", sector="Technology"))
+    db.add(
+        NewsItem(
+            symbol="AAPL",
+            title="Unsafe headline",
+            publisher="Wire",
+            link=unsafe,
+            published_at=datetime.now(UTC),
+        )
+    )
+    db.commit()
+
+    response = client.get("/api/market/instruments/AAPL/news", headers=headers)
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 1
+    assert items[0]["link"] is None
+
+
+def test_news_preserves_safe_http_links(client, db):
+    headers = auth_headers(client)
+    db.add(Instrument(symbol="MSFT", name="Microsoft", sector="Technology"))
+    db.add(
+        NewsItem(
+            symbol="MSFT",
+            title="Safe headline",
+            publisher="Wire",
+            link="https://example.com/news/1",
+            published_at=datetime.now(UTC),
+        )
+    )
+    db.commit()
+
+    response = client.get("/api/market/instruments/MSFT/news", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["link"] == "https://example.com/news/1"
+
+
+def test_safe_http_url_strips_and_validates():
+    assert safe_http_url("  https://example.com/x  ") == "https://example.com/x"
+    assert safe_http_url("HTTP://example.com") == "HTTP://example.com"
+    assert safe_http_url(None) is None
+    assert safe_http_url("") is None

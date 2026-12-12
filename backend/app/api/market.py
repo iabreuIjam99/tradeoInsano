@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -39,6 +40,36 @@ _RANGE_LIMITS = {
     "2y": 504,
     "5y": 1260,
 }
+
+_ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
+
+
+def safe_http_url(value: str | None) -> str | None:
+    """Return a stripped absolute http(s) URL, or None when it is unsafe.
+
+    Rejects relative links, non-http schemes (``javascript:``, ``data:``,
+    ``ftp:``), URLs without a host, embedded credentials and malformed ports.
+    """
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if not candidate or any(ch.isspace() for ch in candidate):
+        return None
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in _ALLOWED_URL_SCHEMES:
+        return None
+    if not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    try:
+        parts.port  # noqa: B018 - validates the port, raising on malformed values
+    except ValueError:
+        return None
+    return candidate
 
 
 def get_provider() -> YahooProvider:
@@ -280,7 +311,7 @@ def get_news(
             {
                 "title": row.title,
                 "publisher": row.publisher,
-                "link": row.link,
+                "link": safe_http_url(row.link),
                 "published_at": _iso(row.published_at),
             }
             for row in rows

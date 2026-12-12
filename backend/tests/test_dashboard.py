@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.deps import get_current_user
+from app.core.db import get_db
 from app.services.scheduler import build_scheduler, cycle_lock
 from app.services.secrets_store import SecretsStore
 
@@ -31,6 +33,34 @@ def test_dashboard_summary(client):
         "unread_alerts": 0,
         "next_run_at": None,
     }
+
+
+class _BrokenSession:
+    """Session stub whose every query fails like an unreachable database."""
+
+    def execute(self, *args, **kwargs):
+        raise SQLAlchemyError("database is down")
+
+    def close(self) -> None:
+        pass
+
+
+def test_dashboard_db_failure_is_503(client):
+    client.app.dependency_overrides[get_db] = lambda: _BrokenSession()
+    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        username="owner"
+    )
+    try:
+        response = client.get("/api/dashboard/summary")
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["api"] == "degraded"
+    assert body["db"] == "error"
+    assert isinstance(body["detail"], str)
+    assert body["detail"]
 
 
 def test_run_now(client):

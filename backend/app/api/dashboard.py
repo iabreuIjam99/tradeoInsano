@@ -8,7 +8,8 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -55,12 +56,30 @@ def _last_cycle_at(last_cycle: AuditEvent | None) -> str | None:
     return _as_utc_iso(last_cycle.created_at)
 
 
+def _check_db(db: Session) -> None:
+    """Fail fast when the database is unreachable (degraded mode)."""
+    db.execute(text("SELECT 1"))
+
+
 @router.get("/summary", response_model=dict)
 def get_summary(
     request: Request,
     h: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> dict:
+) -> dict | JSONResponse:
+    try:
+        _check_db(db)
+    except Exception:  # noqa: BLE001 - degrade, never report fake healthy zeros
+        logger.exception("Database check failed for the dashboard summary")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "api": "degraded",
+                "db": "error",
+                "detail": "La base de datos no respondió.",
+            },
+        )
+
     store = SecretsStore(db)
 
     provider = base_url = model = api_key = None
