@@ -2,6 +2,7 @@ from app.models.app_setting import AppSetting
 from app.models.audit import AuditEvent
 from app.models.backtest import BacktestRun
 from app.models.bar import Bar
+from app.models.chart_observation import ChartObservation
 from app.models.equity_snapshot import EquitySnapshot
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
@@ -18,6 +19,7 @@ __all__ = [
     "AuditEvent",
     "BacktestRun",
     "Bar",
+    "ChartObservation",
     "EquitySnapshot",
     "Instrument",
     "NewsItem",
