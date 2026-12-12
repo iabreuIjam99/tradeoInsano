@@ -1,16 +1,86 @@
 # TradeoInsano
 
 Guía de inversión autónoma (research assistant) para acciones y ETFs. Analiza,
-explica y avisa por Telegram y en el panel.
+explica y avisa por panel y Telegram. La implementación cubre F0–F6: datos,
+backtest, agentes y tesis con evidencia, cartera paper y cartera real de solo
+lectura, Misión/Tesis/Mesa, reportes y visión opcional de gráficos.
 
 **TradeoInsano NO ejecuta órdenes.** No está conectado a ningún bróker ni envía
-operaciones al mercado. Todo el dinero, las posiciones y el P&L son
-**simulados**, y así se etiqueta en el panel, los reportes y Telegram.
+operaciones al mercado. Todo el dinero, las posiciones y el P&L de la cartera
+principal son **simulados**, y así se etiqueta en el panel, los reportes y
+Telegram. La **cartera real** es un registro manual de **solo lectura**: sirve
+para contexto y avisos, pero no se opera desde la app.
 
-Incluye datos de mercado, backtest, tesis con LLM, cartera paper con alertas y
-reportes diarios/semanales con exportación CSV. El ciclo diario analiza una
-parte de la watchlist, actualiza la cartera paper y genera reportes según la
-configuración.
+## Qué incluye
+
+| Fase | Entrega |
+|---|---|
+| **F0** | API FastAPI + SQLite, login de un solo usuario con JWT, secretos cifrados y panel oscuro. |
+| **F1** | Watchlist, barras diarias, indicadores, gráficos y grafo de mercado. |
+| **F2** | Backtest reproducible de estrategias con métricas frente a SPY y resultados persistidos. |
+| **F3** | Agentes y tesis con evidencia; el gate exige backtest y datos frescos. |
+| **F4** | Señales con entrada/objetivo/stop/confianza, cartera paper, alertas in-app y Telegram. |
+| **F5** | Reportes diarios/semanales, exportación CSV, diario de aciertos y tareas programadas de Windows. |
+| **F6** | Visión de gráficos opcional, cartera real de solo lectura, Misión, Tesis (grafo), Mesa, cobertura configurable, reportes provisionales, locks multi-proceso, CSP/logout y CI. |
+
+## Visión de gráficos (opcional)
+
+La visión está **apagada por defecto**. Se configura en **Configuración →
+Visión de gráficos** (API compatible con OpenAI; Ollama no necesita clave) y
+solo se usa si hay proveedor, URL y modelo configurados.
+
+- El backend genera un PNG propio de 1200×700 (velas, EMA20/50 y volumen) y lo
+  envía al modelo solo si `supports_images` está activo. Si el modelo no acepta
+  imágenes, no se envía nada y el resultado es `skipped`.
+- Las observaciones se cachean por hash de imagen durante 7 días por defecto
+  (0–30), y cada ciclo gasta como máximo 3 imágenes (1–10).
+- Si la visión no está configurada, falla o el proveedor no responde, el ciclo
+  **continúa**: registra `vision.skipped`/`vision.failed` y las tesis siguen sin
+  evidencia de visión.
+- `gate_required` es opcional y solo aplica cuando la visión está configurada.
+- La API key se guarda cifrada y enmascarada; nunca aparece en logs, auditoría
+  ni respuestas.
+
+## Cartera real (solo lectura)
+
+La pestaña **Real (solo lectura)** de `/portfolio` guarda posiciones manuales
+(símbolo, cantidad, costo medio, fecha y notas) o las importa desde CSV con
+cabecera `symbol,quantity,avg_cost[,opened_at,notes]`.
+
+- Se calcula valor, P&L estimado, concentración y un stop sugerido del −8% con
+  el último precio diario disponible.
+- Marca avisos cuando falta precio, el precio está *stale*, la concentración
+  supera el máximo de la Misión o el precio cae bajo el stop sugerido.
+- **No se mezcla con la cartera paper** y no hay rutas de compra, venta,
+  órdenes ni bróker. El P&L es una estimación, no el estado de tu corredor.
+
+## Misión, Tesis y Mesa
+
+- **Misión** (`/mision`): capital de referencia, tolerancia (conservadora,
+  moderada o agresiva), universo de la watchlist, máximo por posición, pérdida
+  diaria máxima y número de posiciones. Alimenta el sizing determinista y limita
+  qué símbolos analiza el ciclo. Sin Misión se usan los valores por defecto; el
+  capital de referencia no reescribe una cartera paper existente.
+- **Tesis** (`/tesis`): grafo de solo lectura misión → tesis → evidencia → señal
+  → posición → resultado, con detalle de gate, backtest, evidencia (incluida la
+  visión) y resultado hipotético. El grafo no inventa nodos sin filas.
+- **Mesa** (`/mesa`): estado de los agentes, últimas corridas del ciclo,
+  duración, símbolos, errores, tokens y costo, cobertura de la watchlist y
+  ajustes de análisis. El costo es 0 si no configuras tarifas; no se inventa.
+
+## Cobertura y reportes
+
+- **Cobertura configurable**: `analysis.symbols_per_cycle` (1–50, por defecto 5)
+  decide cuántos símbolos analiza cada ciclo, priorizando los que no tienen
+  tesis y luego los menos recientes. `analysis.cache_days` (por defecto 1) evita
+  repetir el LLM con el mismo contexto y `llm.daily_token_limit` frena el gasto.
+- **Reportes**: el ciclo guarda un snapshot de equity y genera el reporte diario
+  (y el semanal los viernes). También se pueden generar desde el panel o con
+  `python -m app.reports.cli report --kind daily` desde `backend/`; la
+  exportación CSV está disponible por reporte.
+- Un reporte histórico se marca **PROVISIONAL** si no existe el snapshot exacto
+  del periodo: muestra las fechas reales y **no publica alpha** en ese caso. Los
+  reportes ya persistidos no se reescriben.
 
 ## Requisitos
 
@@ -53,7 +123,7 @@ la contraseña; no hay usuario por defecto.
    usuario `owner`.
 3. Si el acceso ya existe, la misma pantalla pasa automáticamente a pedir la
    contraseña para iniciar sesión.
-4. Configura LLM y Telegram en la sección **Configuración**.
+4. Configura LLM, Telegram y, si quieres, la visión en **Configuración**.
 
 La sesión usa un JWT que el navegador guarda en `localStorage` bajo la clave
 `tradeo_token`. No hay registro público ni recuperación de contraseña.
@@ -93,15 +163,28 @@ La sesión usa un JWT que el navegador guarda en `localStorage` bajo la clave
 - Se puede cambiar la ubicación con `TRADEO_DATA_DIR` y `TRADEO_KEYS_DIR`. Por
   defecto la base SQLite se deriva de `data_dir` (`<data_dir>/tradeoinsano.db`);
   `TRADEO_DATABASE_URL` tiene prioridad si se define.
+- Para escenarios de prueba, apunta `TRADEO_DATA_DIR` o `TRADEO_DATABASE_URL` a
+  una base temporal; así no tocas `data/` ni `keys/` reales.
 
 ## Scheduler
 
 Con el backend arrancado, APScheduler programa el ciclo diario de lunes a
 viernes a las 18:15 en `America/Santo_Domingo`. El ciclo sincroniza la
-watchlist (hasta 50 símbolos), analiza hasta cinco símbolos **menos recientemente
-analizados** y registra un evento `cycle.run` por símbolo; si no hay LLM
-configurado registra `cycle.skipped` sin fallar. El botón **Ejecutar ciclo
-ahora** del panel lanza el mismo ciclo manualmente.
+watchlist (hasta 50 símbolos), analiza hasta `analysis.symbols_per_cycle`
+símbolos (5 por defecto) **menos recientemente analizados**, aplica el universo
+de la Misión si existe, usa la visión si está configurada y registra un evento
+`cycle.run` por símbolo. Si no hay LLM configurado registra `cycle.skipped` sin
+fallar; si no hay visión, el ciclo sigue igual. Después guarda el snapshot de
+equity y genera el reporte diario.
+
+Los reportes también se pueden programar fuera del backend con las tareas de
+Windows:
+
+```powershell
+.\scripts\register_daily_report_task.ps1
+```
+
+El botón **Ejecutar ciclo ahora** del panel lanza el mismo ciclo manualmente.
 
 Para arrancar el backend sin el scheduler (por ejemplo en tests o desarrollo):
 
@@ -114,9 +197,9 @@ $env:TRADEO_ENABLE_SCHEDULER = "0"
 
 TradeoInsano está diseñado para **un solo proceso de backend** y **un solo
 usuario**. Los locks en memoria serializan operaciones dentro del proceso y los
-lockfiles de `<data_dir>/locks/` coordinan el ciclo diario, el reset de cartera y
-la generación de reportes entre la API y el CLI (u otro proceso que use el mismo
-`data_dir`):
+locks de archivo en `<data_dir>/locks/` coordinan el **ciclo diario**, el
+**reset de cartera** y la **generación de reportes** entre la API y el CLI (u
+otro proceso que use el mismo `data_dir`):
 
 - Si el ciclo está ocupado, `POST /api/scheduler/run-now` responde **409** y el
   scheduler omite su ejecución sin caerse.
@@ -130,27 +213,47 @@ datos.
 
 - El **reset** de la cartera borra posiciones, snapshots de equity y reportes
   (las señales y alertas se conservan). No hay deshacer.
-- Deuda tras F6: tests E2E de frontend y revocación de tokens en el servidor.
-  La CSP, el logout local y la allowlist de URLs ya están implementados.
 
 ## Dependencias
 
 - `backend/requirements.txt`: rangos compatibles de runtime (fuente única).
 - `backend/requirements.lock`: versiones exactas instaladas y probadas. Úsalo
   para reproducir el entorno (`pip install -r requirements.lock`).
-- `backend/requirements-dev.txt`: runtime + `pytest` + `ruff`; es lo que instala
-  `scripts/dev-backend.ps1`.
+- `backend/requirements-dev.txt`: runtime + `pytest` + `ruff` + `pyyaml`; es lo
+  que instala `scripts/dev-backend.ps1` y lo que usa CI.
 
-## Comprobaciones
+## Calidad y CI
+
+Comprobaciones locales:
 
 ```powershell
 backend\.venv\Scripts\python.exe -m pytest backend\tests -q
-backend\.venv\Scripts\python.exe -m ruff check backend
+backend\.venv\Scripts\python.exe -m ruff check backend scripts
+npm --prefix frontend run build
+npm --prefix frontend run lint
 ```
 
-En `frontend/`:
+El workflow de GitHub Actions (`.github/workflows/ci.yml`) se ejecuta en cada
+`push` y `pull_request`, con `permissions: contents: read` y sin secretos:
 
-```powershell
-npm run build
-npm run lint
-```
+- **Backend** en Ubuntu con Python 3.14: instala
+  `backend/requirements-dev.txt`, corre `python -m pytest tests -q` dentro de
+  `backend` y `python -m ruff check backend scripts` desde la raíz.
+- **Frontend** en Ubuntu con Node.js 24: `npm ci --prefix frontend`,
+  `npm run build --prefix frontend` y `npm run lint --prefix frontend`.
+
+No hay E2E ni Playwright en CI; los tests de frontend son build + lint.
+
+## Licencia
+
+MIT, año 2026, titulares “TradeoInsano contributors”. El texto completo está en
+`LICENSE`. Las skills vendorizadas conservan sus licencias originales (ML4T,
+Apache-2.0; Monty, MIT) y se detallan en `NOTICE`.
+
+## Diferido
+
+- Tests E2E con Playwright/Chromium y `npm run e2e` (decisión de producto).
+- Configurar un proveedor real de visión en esta instalación: el flujo ya está
+  implementado y probado con un cliente fake.
+- Revocación de JWT en el servidor: en v1 el logout es local y el token expira
+  por sí solo.
