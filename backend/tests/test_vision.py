@@ -1187,7 +1187,9 @@ def test_analysis_appends_vision_evidence_and_summary(
     assert "backtest" in synthesis_user.lower()
 
 
-def test_analysis_cached_vision_sets_flag(db_session, fake_llm):
+def test_analysis_cached_vision_keeps_cached_flag_false(
+    db_session, fake_llm
+):
     seed_pipeline_market(db_session)
 
     result = run_analysis(
@@ -1197,7 +1199,8 @@ def test_analysis_cached_vision_sets_flag(db_session, fake_llm):
         vision=lambda db, symbol: vision_ok(status="cached"),
     )
 
-    assert result.cached is True
+    # ``cached`` is reserved for the analysis cache (Task 11), not vision.
+    assert result.cached is False
     assert any(
         item["kind"] == "chart_vision" for item in result.evidence
     )

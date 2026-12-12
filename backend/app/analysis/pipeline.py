@@ -496,8 +496,7 @@ def run_analysis(
         stale=row.stale,
         backtest=backtest_snapshot,
         context_hash=context_hash,
-        cached=(
-            isinstance(vision_result, dict)
-            and vision_result.get("status") == "cached"
-        ),
+        # ``cached`` means the analysis reused a stored thesis by
+        # context_hash (Task 11); a vision cache hit is not that. Leave the
+        # default False until the analysis-cache path sets it.
     )
