@@ -323,9 +323,9 @@ export default function DashboardPage() {
       </div>
 
       <p className="text-xs text-tradeo-muted">
-        Fase 6: análisis diario, visión de gráficos opcional y cartera paper.
-        La cartera real es solo lectura y no se opera. El ciclo corre de lunes a
-        viernes a las 18:15 (America/Santo_Domingo).
+        El ciclo diario analiza, genera señales simuladas y no ejecuta órdenes
+        reales; se programa de lunes a viernes a las 18:15
+        (America/Santo_Domingo). La cartera real es solo lectura y no se opera.
       </p>
 
       <p className="text-xs text-tradeo-muted">

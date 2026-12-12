@@ -163,8 +163,10 @@ La sesión usa un JWT que el navegador guarda en `localStorage` bajo la clave
 - Se puede cambiar la ubicación con `TRADEO_DATA_DIR` y `TRADEO_KEYS_DIR`. Por
   defecto la base SQLite se deriva de `data_dir` (`<data_dir>/tradeoinsano.db`);
   `TRADEO_DATABASE_URL` tiene prioridad si se define.
-- Para escenarios de prueba, apunta `TRADEO_DATA_DIR` o `TRADEO_DATABASE_URL` a
-  una base temporal; así no tocas `data/` ni `keys/` reales.
+- Para un smoke aislado, define las tres variables: `TRADEO_DATA_DIR` (base y
+  `locks/`), `TRADEO_KEYS_DIR` (claves Fernet/JWT) y `TRADEO_DATABASE_URL`
+  (SQLite temporal). Así no tocas `data/` ni `keys/` reales. Los locks viven en
+  `<data_dir>/locks/`, por lo que también siguen a `TRADEO_DATA_DIR`.
 
 ## Scheduler
 
