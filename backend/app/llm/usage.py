@@ -156,3 +156,91 @@ def get_analysis_settings(db: Session) -> dict:
             store.get("analysis.symbols_per_cycle"), 5, 1, 50
         ),
     }
+
+
+def get_analysis_settings_full(db: Session) -> dict:
+    """Combined analysis + LLM cost settings exposed to the UI.
+
+    Keeps the historical ``get_analysis_settings`` shape intact for callers
+    that only care about cache/symbol rotation.
+    """
+    return {
+        **get_analysis_settings(db),
+        **get_llm_cost_settings(db),
+    }
+
+
+# Writable analysis/LLM settings -> SecretsStore key. Keeping the mapping in
+# one place stops API handlers from writing ad hoc keys.
+_ANALYSIS_SETTING_KEYS = {
+    "symbols_per_cycle": "analysis.symbols_per_cycle",
+    "cache_days": "analysis.cache_days",
+    "daily_token_limit": "llm.daily_token_limit",
+    "price_input_per_1k": "llm.price_input_per_1k",
+    "price_output_per_1k": "llm.price_output_per_1k",
+}
+
+_SETTING_LIMITS = {
+    "symbols_per_cycle": (1, 50),
+    "cache_days": (0, 30),
+    "daily_token_limit": (0, 1_000_000_000),
+}
+
+
+def _settings_int(value: object, field: str) -> int:
+    """Return a finite integer or raise ``ValueError`` (bools rejected)."""
+    if isinstance(value, bool):
+        raise ValueError(f"{field} debe ser un entero")
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} debe ser un entero") from exc
+    if not math.isfinite(number) or not number.is_integer():
+        raise ValueError(f"{field} debe ser un entero")
+    resolved = int(number)
+    minimum, maximum = _SETTING_LIMITS[field]
+    if not minimum <= resolved <= maximum:
+        raise ValueError(
+            f"{field} debe estar entre {minimum} y {maximum}"
+        )
+    return resolved
+
+
+def _settings_price(value: object, field: str) -> float:
+    """Return a finite, non-negative price or raise ``ValueError``."""
+    if isinstance(value, bool):
+        raise ValueError(f"{field} debe ser un número finito >= 0")
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} debe ser un número finito >= 0") from exc
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{field} debe ser un número finito >= 0")
+    return number
+
+
+def set_analysis_settings(db: Session, values: dict) -> dict:
+    """Validate and persist a partial analysis/LLM settings update.
+
+    All values are validated before any write so a rejected field never
+    leaves a half-applied update. Returns the full settings dict.
+    """
+    if not isinstance(values, dict) or not values:
+        raise ValueError("Debes enviar al menos un ajuste")
+    unknown = set(values) - set(_ANALYSIS_SETTING_KEYS)
+    if unknown:
+        raise ValueError(
+            "Ajustes no editables: " + ", ".join(sorted(unknown))
+        )
+
+    pending: dict[str, str] = {}
+    for field, raw in values.items():
+        if field in _SETTING_LIMITS:
+            pending[field] = str(_settings_int(raw, field))
+        else:
+            pending[field] = str(_settings_price(raw, field))
+
+    store = SecretsStore(db)
+    for field, stored in pending.items():
+        store.set(_ANALYSIS_SETTING_KEYS[field], stored)
+    return get_analysis_settings_full(db)

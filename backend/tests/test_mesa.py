@@ -508,6 +508,8 @@ def test_mesa_status_and_runs(client, db):
     assert agents["news"]["stance"] == "neutral"
     assert agents["vision"]["configured"] is True
     assert agents["vision"]["last_run_at"] is not None
+    assert agents["vision"]["model"] == "vision-x"
+    assert agents["vision"]["summary"] == "canal alcista"
     assert body["last_cycle"]["cycle_id"] == "cycle-1"
     assert body["usage_today"] == {
         "prompt_tokens": 10,
@@ -618,3 +620,241 @@ def test_mesa_runs_falls_back_to_cycle_run(client, db):
     assert older["errors"] == 1
     assert older["duration_ms"] == 4000
     assert older["usage"]["total_tokens"] == 15
+
+
+# ---------------------------------------------------------------------------
+# Analysis settings
+# ---------------------------------------------------------------------------
+
+
+def test_analysis_settings_require_auth(client):
+    assert client.get("/api/analysis/settings").status_code == 401
+    assert (
+        client.put(
+            "/api/analysis/settings", json={"symbols_per_cycle": 3}
+        ).status_code
+        == 401
+    )
+    assert client.get("/api/analysis/coverage").status_code == 401
+
+
+def test_analysis_settings_get_defaults(client):
+    headers = auth_headers(client)
+
+    response = client.get("/api/analysis/settings", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "symbols_per_cycle": 5,
+        "cache_days": 1,
+        "daily_token_limit": 0,
+        "price_input_per_1k": 0.0,
+        "price_output_per_1k": 0.0,
+    }
+
+
+def test_analysis_settings_put_partial_persists_and_audits(client, db):
+    headers = auth_headers(client)
+
+    first = client.put(
+        "/api/analysis/settings",
+        headers=headers,
+        json={"symbols_per_cycle": 3},
+    )
+    assert first.status_code == 200
+    body = first.json()
+    assert body["symbols_per_cycle"] == 3
+    assert body["cache_days"] == 1
+    assert body["daily_token_limit"] == 0
+
+    second = client.put(
+        "/api/analysis/settings",
+        headers=headers,
+        json={
+            "cache_days": 0,
+            "daily_token_limit": 5000,
+            "price_input_per_1k": 0.5,
+            "price_output_per_1k": 1.25,
+        },
+    )
+    assert second.status_code == 200
+    body = second.json()
+    assert body == {
+        "symbols_per_cycle": 3,
+        "cache_days": 0,
+        "daily_token_limit": 5000,
+        "price_input_per_1k": 0.5,
+        "price_output_per_1k": 1.25,
+    }
+
+    store = SecretsStore(db)
+    assert store.get("analysis.symbols_per_cycle") == "3"
+    assert store.get("analysis.cache_days") == "0"
+    assert store.get("llm.daily_token_limit") == "5000"
+    assert float(store.get("llm.price_input_per_1k")) == 0.5
+
+    audits = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == "analysis.settings.updated")
+        .order_by(AuditEvent.id.asc())
+        .all()
+    )
+    assert len(audits) == 2
+    first_detail = json.loads(audits[0].detail_json)
+    assert first_detail == {"symbols_per_cycle": 3}
+    second_detail = json.loads(audits[1].detail_json)
+    assert second_detail["daily_token_limit"] == 5000
+    assert second_detail["price_output_per_1k"] == 1.25
+    assert "sk-" not in audits[1].detail_json
+
+
+def test_analysis_settings_put_rejects_out_of_bounds(client):
+    headers = auth_headers(client)
+
+    assert (
+        client.put("/api/analysis/settings", headers=headers, json={})
+        .status_code
+        == 422
+    )
+    for payload in (
+        {"symbols_per_cycle": 0},
+        {"symbols_per_cycle": 51},
+        {"symbols_per_cycle": 2.5},
+        {"cache_days": -1},
+        {"cache_days": 31},
+        {"daily_token_limit": -1},
+        {"price_input_per_1k": -0.1},
+        {"price_output_per_1k": -5},
+        {"not_a_setting": 1},
+    ):
+        response = client.put(
+            "/api/analysis/settings", headers=headers, json=payload
+        )
+        assert response.status_code == 422, payload
+
+    # A rejected update must not half-apply.
+    current = client.get("/api/analysis/settings", headers=headers)
+    assert current.json()["symbols_per_cycle"] == 5
+    assert current.json()["cache_days"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Watchlist coverage
+# ---------------------------------------------------------------------------
+
+
+def add_watchlist(db, *symbols: str) -> None:
+    for symbol in symbols:
+        db.add(WatchlistItem(symbol=symbol))
+    db.commit()
+
+
+def test_analysis_coverage_empty_watchlist(client):
+    headers = auth_headers(client)
+
+    response = client.get("/api/analysis/coverage", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total": 0,
+        "covered": 0,
+        "coverage_pct": 0.0,
+        "next_symbols": [],
+        "per_symbol": [],
+    }
+
+
+def test_analysis_coverage_counts_last_thesis_and_rotation(client, db):
+    headers = auth_headers(client)
+    add_watchlist(db, "A", "B", "C", "D")
+    older = datetime(2025, 1, 1, 12, 0)
+    newer = datetime(2025, 2, 1, 12, 0)
+    add_thesis(db, symbol="A", created_at=older)
+    add_thesis(db, symbol="A", created_at=newer)
+    add_thesis(db, symbol="B", created_at=older - timedelta(days=5))
+
+    response = client.get("/api/analysis/coverage", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 4
+    assert body["covered"] == 2
+    assert body["coverage_pct"] == 0.5
+    per_symbol = {item["symbol"]: item for item in body["per_symbol"]}
+    assert set(per_symbol) == {"A", "B", "C", "D"}
+    assert per_symbol["A"]["thesis_count"] == 2
+    assert per_symbol["A"]["last_thesis_at"].startswith("2025-02-01T12:00")
+    assert per_symbol["B"]["thesis_count"] == 1
+    assert per_symbol["B"]["last_thesis_at"].startswith("2024-12-27T12:00")
+    assert per_symbol["C"] == {
+        "symbol": "C",
+        "last_thesis_at": None,
+        "thesis_count": 0,
+    }
+    # Unanalyzed symbols first (stable by symbol), then oldest thesis.
+    assert body["next_symbols"] == ["C", "D", "B", "A"]
+
+
+def test_analysis_coverage_respects_symbols_per_cycle(client, db):
+    headers = auth_headers(client)
+    add_watchlist(db, "A", "B", "C")
+    SecretsStore(db).set("analysis.symbols_per_cycle", "2")
+
+    response = client.get("/api/analysis/coverage", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 3
+    assert body["covered"] == 0
+    assert body["coverage_pct"] == 0.0
+    assert body["next_symbols"] == ["A", "B"]
+
+
+def test_analysis_coverage_respects_mission_universe(client, db):
+    from app.mission.service import upsert_mission
+
+    headers = auth_headers(client)
+    add_watchlist(db, "A", "B", "C")
+    upsert_mission(db, {"universe": ["A", "C"]})
+
+    response = client.get("/api/analysis/coverage", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    # Coverage always describes the whole watchlist...
+    assert [item["symbol"] for item in body["per_symbol"]] == [
+        "A",
+        "B",
+        "C",
+    ]
+    # ...while the rotation only draws from the mission universe.
+    assert body["next_symbols"] == ["A", "C"]
+
+
+def test_analysis_symbols_uses_configured_limit(client, db_session):
+    from app.services.scheduler import _analysis_symbols
+
+    for symbol in ("S1", "S2", "S3", "S4", "S5", "S6"):
+        db_session.add(WatchlistItem(symbol=symbol))
+    db_session.commit()
+
+    assert _analysis_symbols(db_session) == [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+    ]
+
+    SecretsStore(db_session).set("analysis.symbols_per_cycle", "2")
+    assert _analysis_symbols(db_session) == ["S1", "S2"]
+
+    SecretsStore(db_session).set("analysis.symbols_per_cycle", "50")
+    assert _analysis_symbols(db_session) == [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S6",
+    ]

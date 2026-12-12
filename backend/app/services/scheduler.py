@@ -48,7 +48,6 @@ from app.vision.service import (
 logger = logging.getLogger(__name__)
 
 DAILY_CYCLE_JOB_ID = "daily_cycle"
-_MAX_SYMBOLS = 5
 _UNSET = object()
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
@@ -239,9 +238,13 @@ def _analysis_symbols(
     When the mission defines an explicit universe only those symbols are
     considered; ``[]``/no mission means the whole watchlist. Symbols without
     any thesis come first, then the oldest ``Thesis.created_at``. Ties are
-    stable by symbol.
+    stable by symbol. Without an explicit ``limit`` the configured
+    ``analysis.symbols_per_cycle`` (1..50, default 5) is used.
     """
-    resolved = _MAX_SYMBOLS if limit is None else int(limit)
+    if limit is None:
+        resolved = int(get_analysis_settings(db)["symbols_per_cycle"])
+    else:
+        resolved = int(limit)
     if resolved < 1:
         return []
 
@@ -496,7 +499,7 @@ def run_daily_cycle(
     notifier=_UNSET,
     vision=None,
 ) -> dict:
-    """Mark paper positions, sync, analyze and process up to five symbols.
+    """Mark paper positions, sync, analyze and process the configured symbols.
 
     ``vision`` may be an injected VisionSession-like object (tests); when it
     is omitted the cycle builds and owns one for the whole run.

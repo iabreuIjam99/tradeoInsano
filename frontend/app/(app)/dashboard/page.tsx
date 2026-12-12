@@ -289,6 +289,16 @@ export default function DashboardPage() {
         alertas. No ejecuta órdenes reales; se programa de lunes a viernes a
         las 18:15 (America/Santo_Domingo).
       </p>
+
+      <p className="text-xs text-tradeo-muted">
+        ¿Necesitas analizar un símbolo o revisar una tesis?{" "}
+        <Link
+          href="/analysis"
+          className="font-medium text-tradeo-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+        >
+          Abrir análisis
+        </Link>
+      </p>
     </div>
   );
 }

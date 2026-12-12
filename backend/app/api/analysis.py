@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.alerts.service import process_thesis
@@ -18,6 +18,11 @@ from app.analysis.context import ContextError
 from app.analysis.pipeline import AnalysisError, run_analysis
 from app.api.deps import get_current_user, get_db
 from app.llm.client import LLMClient, LLMError, LLMNotConfigured
+from app.llm.usage import (
+    get_analysis_settings_full,
+    set_analysis_settings,
+)
+from app.mesa.service import analysis_coverage
 from app.models.backtest import BacktestRun
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
@@ -47,6 +52,17 @@ alias_router = APIRouter(
 class RunIn(BaseModel):
     symbol: str
     backtest_run_id: int | None = None
+
+
+class AnalysisSettingsIn(BaseModel):
+    symbols_per_cycle: int | None = Field(default=None, ge=1, le=50)
+    cache_days: int | None = Field(default=None, ge=0, le=30)
+    daily_token_limit: int | None = Field(
+        default=None, ge=0, le=1_000_000_000
+    )
+    price_input_per_1k: float | None = Field(default=None, ge=0)
+    price_output_per_1k: float | None = Field(default=None, ge=0)
+    model_config = ConfigDict(extra="forbid")
 
 
 def get_llm(db: Session = Depends(get_db)) -> Iterator[LLMClient]:
@@ -288,6 +304,49 @@ def _chart_vision(row: Thesis) -> dict | None:
         if isinstance(item, dict) and item.get("kind") == "chart_vision":
             return item
     return None
+
+
+@router.get("/settings")
+def get_analysis_settings_endpoint(
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Current rotation/cache/cost configuration (no secrets)."""
+    return get_analysis_settings_full(db)
+
+
+@router.put("/settings")
+def put_analysis_settings_endpoint(
+    body: AnalysisSettingsIn,
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Validate and persist a partial settings update."""
+    values = body.model_dump(exclude_none=True)
+    if not values:
+        raise HTTPException(
+            status_code=422, detail="At least one setting is required"
+        )
+    try:
+        settings = set_analysis_settings(db, values)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        actor=h.username,
+        action="analysis.settings.updated",
+        detail=dict(values),
+    )
+    return settings
+
+
+@router.get("/coverage")
+def get_analysis_coverage(
+    h: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Watchlist coverage by thesis and the next symbols to analyze."""
+    return analysis_coverage(db)
 
 
 @router.post("/run")

@@ -6,6 +6,7 @@ import json
 import math
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.llm.usage import (
@@ -16,6 +17,8 @@ from app.llm.usage import (
 from app.models.audit import AuditEvent
 from app.models.chart_observation import ChartObservation
 from app.models.thesis import Thesis
+from app.models.watchlist import WatchlistItem
+from app.services.scheduler import _analysis_symbols
 from app.services.secrets_store import SecretsStore
 from app.services.settings_status import llm_configured
 from app.vision.service import get_vision_settings
@@ -155,7 +158,8 @@ def _agent_snapshot(db: Session, role: str, configured: bool) -> dict:
 
 
 def _vision_snapshot(db: Session) -> dict:
-    configured = bool(get_vision_settings(db)["configured"])
+    vision = get_vision_settings(db)
+    configured = bool(vision["configured"])
     row = (
         db.query(ChartObservation)
         .order_by(
@@ -163,6 +167,13 @@ def _vision_snapshot(db: Session) -> dict:
         )
         .first()
     )
+    model = None
+    summary = None
+    if row is not None:
+        model = row.model or None
+        summary = row.summary or None
+    if not model:
+        model = vision.get("model") or None
     return {
         "key": "vision",
         "label": _AGENT_LABELS["vision"],
@@ -172,6 +183,8 @@ def _vision_snapshot(db: Session) -> dict:
         ),
         "stance": None,
         "confidence": None,
+        "model": model,
+        "summary": summary,
     }
 
 
@@ -390,3 +403,59 @@ def mesa_runs(db: Session, limit: int = 20) -> dict:
             ]
         }
     return {"runs": _runs_from_legacy(db, resolved, cost_settings)}
+
+
+def analysis_coverage(db: Session) -> dict:
+    """Watchlist coverage by thesis plus the next rotation candidates.
+
+    ``coverage_pct`` is a 0..1 fraction (0 when the watchlist is empty).
+    Symbols are matched case-insensitively because legacy rows and the mission
+    normalize to upper-case while old watchlist rows may not.
+    """
+    symbols = [
+        str(row[0])
+        for row in db.query(WatchlistItem.symbol)
+        .order_by(WatchlistItem.symbol.asc())
+        .all()
+    ]
+    last_seen = func.max(Thesis.created_at)
+    rows = (
+        db.query(Thesis.symbol, last_seen, func.count(Thesis.id))
+        .group_by(Thesis.symbol)
+        .all()
+    )
+    stats: dict[str, tuple[datetime | None, int]] = {}
+    for symbol, latest, count in rows:
+        key = str(symbol).strip().upper()
+        previous_at, previous_count = stats.get(key, (None, 0))
+        if latest is not None and (
+            previous_at is None or latest > previous_at
+        ):
+            previous_at = latest
+        stats[key] = (previous_at, previous_count + int(count))
+
+    per_symbol: list[dict] = []
+    covered = 0
+    for symbol in symbols:
+        entry = stats.get(symbol.strip().upper())
+        thesis_count = entry[1] if entry is not None else 0
+        if thesis_count > 0:
+            covered += 1
+        per_symbol.append(
+            {
+                "symbol": symbol,
+                "last_thesis_at": (
+                    _as_utc_iso(entry[0]) if entry is not None else None
+                ),
+                "thesis_count": thesis_count,
+            }
+        )
+
+    total = len(symbols)
+    return {
+        "total": total,
+        "covered": covered,
+        "coverage_pct": (covered / total) if total else 0.0,
+        "next_symbols": _analysis_symbols(db),
+        "per_symbol": per_symbol,
+    }
