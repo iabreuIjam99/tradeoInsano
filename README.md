@@ -65,8 +65,12 @@ La sesión usa un JWT que el navegador guarda en `localStorage` bajo la clave
   que un XSS podría robarlo. Para reducirlo, el frontend envía una
   `Content-Security-Policy` estricta (definida en `frontend/next.config.ts`) que
   limita scripts, estilos, imágenes, fuentes y conexiones al propio panel y a la
-  API local (`http://127.0.0.1:8000` / `http://localhost:8000`). `unsafe-eval`
-  solo se incluye en desarrollo.
+  API local (`http://127.0.0.1:8000`). `unsafe-eval` solo se incluye en
+  desarrollo. En v1 siguen permitidos los scripts y estilos inline
+  (`'unsafe-inline'`): no hay nonces.
+- Si `NEXT_PUBLIC_API_URL` apunta a otro origen, hay que añadirlo también a
+  `connect-src` en `frontend/next.config.ts`; si no, el navegador bloquea las
+  llamadas a la API.
 - Cabeceras adicionales del panel: `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer` y `X-Frame-Options: DENY` (además de
   `frame-ancestors 'none'` en la CSP).

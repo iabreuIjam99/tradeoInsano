@@ -65,9 +65,12 @@ npm run lint         # ESLint (debe estar limpio)
   `router.replace("/login")` sin tocar la API. El JWT es sin estado, así que no
   hay revocación en el servidor.
 - Seguridad: `next.config.ts` añade `Content-Security-Policy` (con
-  `unsafe-eval` solo en desarrollo), `X-Content-Type-Options: nosniff`,
+  `unsafe-eval` solo en desarrollo; `'unsafe-inline'` sigue permitido para
+  scripts y estilos en v1, sin nonces), `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer` y `X-Frame-Options: DENY`. `connect-src`
-  permite el propio panel y la API local.
+  permite el propio panel y la API local (`http://127.0.0.1:8000`). Si
+  `NEXT_PUBLIC_API_URL` cambia a otro origen, actualiza `connect-src` en
+  `next.config.ts`.
 - `api()` añade `Authorization: Bearer <token>` y `Content-Type: application/json`. En 401 limpia el token y redirige a `/login` (salvo en llamadas de auth con `redirectOn401: false`).
 - Los errores 422 de FastAPI se mapean a texto legible en español; fallos de red lanzan `ApiError(0, "No se pudo conectar con la API")`.
 - En settings, los campos secretos solo se envían al backend si el usuario escribe un valor nuevo (vacío = conservar el actual).

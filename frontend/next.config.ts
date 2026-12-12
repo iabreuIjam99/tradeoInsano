@@ -3,7 +3,9 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV === "development";
 
 // The browser talks to the panel (same origin) and to the local FastAPI API.
-const API_ORIGINS = ["http://127.0.0.1:8000", "http://localhost:8000"];
+// If NEXT_PUBLIC_API_URL points at another origin, add it here too or the
+// browser will block the requests.
+const API_ORIGINS = ["http://127.0.0.1:8000"];
 
 const contentSecurityPolicy = [
   "default-src 'self'",
