@@ -1,8 +1,15 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+)
 from sqlalchemy.orm import Session
 
 from app.services.scheduler import build_scheduler, cycle_lock
@@ -54,6 +61,25 @@ def test_dashboard_db_outage_returns_degraded_503(client, monkeypatch):
         "db": "error",
         "detail": "La base de datos no respondió.",
     }
+
+
+def test_db_handler_covers_only_connection_errors(client):
+    handlers = client.app.exception_handlers
+
+    assert handlers[OperationalError] is handlers[InterfaceError]
+    assert IntegrityError not in handlers
+    assert DBAPIError not in handlers
+
+
+def test_integrity_error_is_not_converted_to_503(client):
+    def probe():
+        raise IntegrityError("INSERT INTO x", {}, RuntimeError("duplicate"))
+
+    client.app.add_api_route("/api/_db_integrity_probe", probe, methods=["GET"])
+
+    # Not registered: the error propagates instead of becoming a fake outage.
+    with pytest.raises(IntegrityError):
+        client.get("/api/_db_integrity_probe")
 
 
 def test_run_now(client):

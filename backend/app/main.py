@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 import app.models  # noqa: F401  (register every table before create_all)
 from app.core.config import settings
@@ -23,10 +23,12 @@ async def _llm_not_configured_handler(request, exc):
 
 
 async def _db_unavailable_handler(request, exc):
-    """Report a degraded API when the database connection fails.
+    """Report a degraded API when the database connection/availability fails.
 
-    The body matches the dashboard degraded contract and never includes the
-    failing SQL statement, parameters or the DSN.
+    Only ``OperationalError`` and ``InterfaceError`` are registered; other
+    ``DBAPIError`` subclasses (e.g. ``IntegrityError``, ``ProgrammingError``)
+    keep surfacing as real bugs. The body matches the dashboard degraded
+    contract and never includes the failing SQL statement, parameters or DSN.
     """
     logger.error(
         "Database unavailable while handling %s %s",
@@ -79,7 +81,10 @@ def create_app() -> FastAPI:
     app.add_exception_handler(
         LLMNotConfigured, _llm_not_configured_handler
     )
-    app.add_exception_handler(DBAPIError, _db_unavailable_handler)
+    # Connection/availability failures only: IntegrityError, ProgrammingError
+    # and other DBAPIError subclasses must keep surfacing as real bugs.
+    app.add_exception_handler(OperationalError, _db_unavailable_handler)
+    app.add_exception_handler(InterfaceError, _db_unavailable_handler)
 
     from app.api import alerts as alerts_router
     from app.api import analysis, audit, auth, dashboard, health
