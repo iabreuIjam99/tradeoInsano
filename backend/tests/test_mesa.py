@@ -6,6 +6,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 
 from app.analysis.pipeline import run_analysis
+from app.api.analysis import get_llm
 from app.llm.client import LLMResult
 from app.llm.usage import (
     get_analysis_settings,
@@ -185,6 +186,33 @@ def test_usage_totals_sums_today_and_ignores_unsafe_values(db_session):
     }
 
 
+def test_usage_totals_derives_total_when_missing_or_zero(db_session):
+    add_thesis(
+        db_session,
+        usage_json=json.dumps(
+            {"prompt_tokens": 7, "completion_tokens": 3}
+        ),
+    )
+    add_thesis(
+        db_session,
+        usage_json=json.dumps(
+            {
+                "prompt_tokens": 2,
+                "completion_tokens": 1,
+                "total_tokens": 0,
+            }
+        ),
+    )
+
+    totals = usage_totals(db_session)
+
+    assert totals == {
+        "prompt_tokens": 9,
+        "completion_tokens": 4,
+        "total_tokens": 13,
+    }
+
+
 def test_usage_cost_is_optional_bounded_and_rounded():
     usage = {"prompt_tokens": 1000, "completion_tokens": 500}
 
@@ -261,6 +289,26 @@ def test_analysis_cache_disabled_runs_again(db_session):
     assert second.thesis_id != first.thesis_id
     assert fake.calls == 6
     assert db_session.query(Thesis).count() == 2
+
+
+def test_analysis_endpoint_exposes_cached(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    fake = FakeLLM([TECHNICAL, NEWS, SYNTHESIS])
+    client.app.dependency_overrides[get_llm] = lambda: fake
+
+    first = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+    second = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert first.status_code == 200
+    assert first.json()["cached"] is False
+    assert second.status_code == 200
+    assert second.json()["cached"] is True
+    assert fake.calls == 3
 
 
 # ---------------------------------------------------------------------------
@@ -350,6 +398,7 @@ def test_cycle_finished_audit_has_usage_cost_and_vision(
     )
     detail = json.loads(finished.detail_json)
     assert detail["cycle_id"] == summary["cycle_id"]
+    assert detail["duration_ms"] == summary["duration_ms"]
     assert detail["duration_ms"] >= 0
     assert detail["status"] == "completed"
     assert detail["analyzed"] == 1
@@ -508,51 +557,64 @@ def test_mesa_runs_limit_validation(client):
 def test_mesa_runs_falls_back_to_cycle_run(client, db):
     headers = auth_headers(client)
     row = add_thesis(db, usage_json=json.dumps(CALL_USAGE))
-    ran_at = datetime.now(UTC).isoformat()
-    record_audit(
-        db,
-        actor="scheduler",
-        action="cycle.run",
-        detail={
-            "symbol": "AAPL",
-            "thesis_id": row.id,
-            "gate_status": "approved",
-            "signal_id": None,
-            "position_id": None,
-            "error": None,
-        },
+    base = datetime.now(UTC) - timedelta(hours=1)
+
+    def add_cycle_run(
+        symbol: str,
+        thesis_id: int | None,
+        error: str | None,
+        when: datetime,
+    ) -> None:
+        # Real legacy rows have exactly the six cycle.run keys and no marker.
+        db.add(
+            AuditEvent(
+                actor="scheduler",
+                action="cycle.run",
+                detail_json=json.dumps(
+                    {
+                        "symbol": symbol,
+                        "thesis_id": thesis_id,
+                        "gate_status": (
+                            "approved" if thesis_id is not None else None
+                        ),
+                        "signal_id": None,
+                        "position_id": None,
+                        "error": error,
+                    }
+                ),
+                created_at=when,
+            )
+        )
+
+    add_cycle_run("AAPL", row.id, None, base)
+    add_cycle_run("MSFT", None, "LLM timeout", base + timedelta(seconds=4))
+    add_cycle_run("NVDA", None, "LLM timeout", base + timedelta(minutes=10))
+    add_cycle_run(
+        "TSLA",
+        None,
+        "LLM timeout",
+        base + timedelta(minutes=10, seconds=3),
     )
-    record_audit(
-        db,
-        actor="scheduler",
-        action="cycle.run",
-        detail={
-            "symbol": "MSFT",
-            "thesis_id": None,
-            "gate_status": None,
-            "signal_id": None,
-            "position_id": None,
-            "error": "LLM timeout",
-        },
-    )
-    for event in (
-        db.query(AuditEvent)
-        .filter(AuditEvent.action == "cycle.run")
-        .all()
-    ):
-        detail = json.loads(event.detail_json)
-        detail["ran_at"] = ran_at
-        event.detail_json = json.dumps(detail)
     db.commit()
 
     response = client.get("/api/mesa/runs", headers=headers)
 
     assert response.status_code == 200
     runs = response.json()["runs"]
-    assert len(runs) >= 1
-    run = next(item for item in runs if "AAPL" in item["symbols"])
-    assert run["cycle_id"] is None
-    assert run["status"] == "completed"
-    assert run["analyzed"] == 1
-    assert run["errors"] == 1
-    assert run["usage"]["total_tokens"] == 15
+    assert len(runs) == 2
+
+    newest = runs[0]
+    assert newest["cycle_id"] is None
+    assert newest["status"] == "completed"
+    assert newest["symbols"] == ["NVDA", "TSLA"]
+    assert newest["analyzed"] == 0
+    assert newest["errors"] == 2
+    assert newest["duration_ms"] == 3000
+
+    older = runs[1]
+    assert older["cycle_id"] is None
+    assert older["symbols"] == ["AAPL", "MSFT"]
+    assert older["analyzed"] == 1
+    assert older["errors"] == 1
+    assert older["duration_ms"] == 4000
+    assert older["usage"]["total_tokens"] == 15

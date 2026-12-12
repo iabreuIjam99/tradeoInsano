@@ -367,6 +367,13 @@ def _find_cached_thesis(
     )
 
 
+def _has_chart_vision(row: Thesis) -> bool:
+    return any(
+        isinstance(item, dict) and item.get("kind") == "chart_vision"
+        for item in _json_list(row.evidence_json)
+    )
+
+
 def _result_from_row(
     row: Thesis,
     *,
@@ -449,13 +456,17 @@ def run_analysis(
     )
 
     # Analysis cache: reuse a stored thesis for the same context without any
-    # LLM or vision call. A vision cache hit never sets ``cached``. Running
-    # after the backtest lookup keeps explicit backtest validation intact.
+    # LLM or vision call. An explicit backtest always wins, and a required
+    # vision gate only accepts rows that already carry chart_vision evidence.
     cache_days = get_analysis_settings(db)["cache_days"]
-    cached_row = _find_cached_thesis(
-        db, normalized, context_hash, cache_days
+    cached_row = (
+        None
+        if backtest_run_id is not None
+        else _find_cached_thesis(db, normalized, context_hash, cache_days)
     )
-    if cached_row is not None:
+    if cached_row is not None and (
+        not vision_required or _has_chart_vision(cached_row)
+    ):
         return _result_from_row(
             cached_row,
             usage={key: 0 for key in _USAGE_KEYS},

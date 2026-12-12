@@ -11,6 +11,7 @@ from app.models.audit import AuditEvent
 from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
+from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.watchlist import WatchlistItem
 from app.services.scheduler import _analysis_symbols, run_daily_cycle
@@ -479,6 +480,49 @@ def test_cycle_redacts_provider_model(client, db_session, monkeypatch):
         if item["kind"] == "chart_vision"
     ]
     assert chart and chart[0]["model"] == "***"
+
+
+def test_cached_thesis_is_not_processed_again(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeLLM()
+
+    first = run_daily_cycle(db_session, llm=fake)
+
+    assert first["cached"] == 0
+    signals_before = db_session.query(Signal).count()
+    theses_before = db_session.query(Thesis).count()
+
+    second = run_daily_cycle(db_session, llm=fake)
+
+    assert second["status"] == "completed"
+    assert second["cached"] == 1
+    assert second["analyzed"] == 1
+    assert len(fake.calls) == 3
+    assert db_session.query(Thesis).count() == theses_before
+    assert db_session.query(Signal).count() == signals_before
+
+    latest = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "cycle.run")
+        .order_by(AuditEvent.id.desc())
+        .first()
+    )
+    detail = json.loads(latest.detail_json)
+    assert set(detail) == {
+        "symbol",
+        "thesis_id",
+        "gate_status",
+        "signal_id",
+        "position_id",
+        "error",
+    }
+    assert detail["signal_id"] is None
+    assert detail["position_id"] is None
 
 
 def test_cycle_matches_mixed_case_watchlist_symbol(

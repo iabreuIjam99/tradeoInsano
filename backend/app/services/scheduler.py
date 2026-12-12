@@ -92,13 +92,13 @@ def _finalize_summary(
     summary: dict,
     *,
     cycle_id: str,
-    started_at: datetime,
+    duration_ms: int,
     usage: dict,
     cost_settings: dict,
 ) -> dict:
     """Attach cycle identity, duration, usage and optional cost in place."""
     summary["cycle_id"] = cycle_id
-    summary["duration_ms"] = _elapsed_ms(started_at)
+    summary["duration_ms"] = duration_ms
     summary["usage"] = dict(usage)
     summary["cost"] = usage_cost(
         usage,
@@ -113,7 +113,7 @@ def _finished_detail(
     *,
     cycle_id: str,
     ran_at: str,
-    started_at: datetime,
+    duration_ms: int,
     usage: dict,
     cost_settings: dict,
     actor: str,
@@ -127,7 +127,7 @@ def _finished_detail(
     return {
         "cycle_id": cycle_id,
         "ran_at": ran_at,
-        "duration_ms": _elapsed_ms(started_at),
+        "duration_ms": duration_ms,
         "trigger": summary.get("trigger"),
         "status": summary.get("status") or "completed",
         "analyzed": int(summary.get("analyzed") or 0),
@@ -312,6 +312,7 @@ def _analyze_symbols(
         )
 
     results: list[dict] = []
+    cached_count = 0
     for symbol in symbols:
         try:
             thesis = run_analysis(
@@ -323,20 +324,33 @@ def _analyze_symbols(
             )
             if usage_total is not None:
                 _add_usage(usage_total, thesis.usage)
-            row = db.get(Thesis, thesis.thesis_id)
-            processed = process_thesis(db, row, notifier=notifier)
-            signal = processed["signal"]
-            position = processed["position"]
-            detail = {
-                "symbol": symbol,
-                "thesis_id": thesis.thesis_id,
-                "gate_status": thesis.gate_status,
-                "signal_id": signal.id if signal is not None else None,
-                "position_id": (
-                    position.id if position is not None else None
-                ),
-                "error": None,
-            }
+            if thesis.cached:
+                # The first run already created/processed this thesis; do not
+                # emit a new signal at a stale reference close.
+                cached_count += 1
+                detail = {
+                    "symbol": symbol,
+                    "thesis_id": thesis.thesis_id,
+                    "gate_status": thesis.gate_status,
+                    "signal_id": None,
+                    "position_id": None,
+                    "error": None,
+                }
+            else:
+                row = db.get(Thesis, thesis.thesis_id)
+                processed = process_thesis(db, row, notifier=notifier)
+                signal = processed["signal"]
+                position = processed["position"]
+                detail = {
+                    "symbol": symbol,
+                    "thesis_id": thesis.thesis_id,
+                    "gate_status": thesis.gate_status,
+                    "signal_id": signal.id if signal is not None else None,
+                    "position_id": (
+                        position.id if position is not None else None
+                    ),
+                    "error": None,
+                }
         except Exception as exc:  # noqa: BLE001 - one symbol must not abort
             detail = {
                 "symbol": symbol,
@@ -364,6 +378,7 @@ def _analyze_symbols(
         "analyzed": sum(1 for item in results if item["thesis_id"] is not None),
         "errors": sum(1 for item in results if item["error"] is not None),
         "price_errors": price_errors or [],
+        "cached": cached_count,
         "vision": _vision_summary(vision),
         "sync_errors": [
             {"symbol": item.symbol, "error": item.error}
@@ -613,10 +628,11 @@ def run_daily_cycle(
                 active_notifier.close()
             except Exception:  # noqa: BLE001 - closing must not mask errors
                 logger.warning("Could not close the notifier", exc_info=True)
+        duration_ms = _elapsed_ms(started_at)
         _finalize_summary(
             summary,
             cycle_id=cycle_id,
-            started_at=started_at,
+            duration_ms=duration_ms,
             usage=usage,
             cost_settings=cost_settings,
         )
@@ -629,7 +645,7 @@ def run_daily_cycle(
                     summary,
                     cycle_id=cycle_id,
                     ran_at=ran_at,
-                    started_at=started_at,
+                    duration_ms=duration_ms,
                     usage=usage,
                     cost_settings=cost_settings,
                     actor=actor,

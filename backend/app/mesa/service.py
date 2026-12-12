@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,9 @@ _AGENT_LABELS = {
     "news": "Noticias",
     "vision": "Visión",
 }
+# Legacy cycle.run rows carry no cycle marker; consecutive audits less than
+# this apart are treated as one cycle (one audit per analyzed symbol).
+_LEGACY_GROUP_WINDOW = timedelta(minutes=2)
 
 
 def _as_utc_iso(value: datetime | None) -> str | None:
@@ -35,6 +38,14 @@ def _as_utc_iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value.isoformat()
+
+
+def _naive_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 def _parse_detail(raw: str | None) -> dict:
@@ -268,6 +279,15 @@ def _legacy_usage(db: Session, thesis_ids: set[int]) -> dict:
     return usage
 
 
+def _legacy_duration_ms(entries: list[AuditEvent]) -> int:
+    """Elapsed time between the first and last audit of one legacy cycle."""
+    newest = _naive_utc(entries[0].created_at)
+    oldest = _naive_utc(entries[-1].created_at)
+    if newest is None or oldest is None:
+        return 0
+    return max(0, int(abs((newest - oldest).total_seconds()) * 1000))
+
+
 def _runs_from_legacy(
     db: Session, limit: int, cost_settings: dict
 ) -> list[dict]:
@@ -278,22 +298,40 @@ def _runs_from_legacy(
         .limit(max(limit * 100, 100))
         .all()
     )
-    groups: dict[str, list[AuditEvent]] = {}
-    order: list[str] = []
+
+    # Newest first: a legacy cycle is a run of consecutive audits whose
+    # created_at gaps stay inside _LEGACY_GROUP_WINDOW. A bigger gap starts a
+    # new cycle.
+    groups: list[list[AuditEvent]] = []
+    current: list[AuditEvent] = []
+    window = _LEGACY_GROUP_WINDOW.total_seconds()
     for row in rows:
-        detail = _parse_detail(row.detail_json)
-        key = _normalized_iso(detail.get("ran_at"), row.created_at) or ""
-        if key not in groups:
-            groups[key] = []
-            order.append(key)
-        groups[key].append(row)
-        if len(order) >= limit:
+        if not current:
+            current = [row]
+            continue
+        previous = _naive_utc(current[-1].created_at)
+        moment = _naive_utc(row.created_at)
+        if (
+            previous is not None
+            and moment is not None
+            and abs((previous - moment).total_seconds()) <= window
+        ):
+            current.append(row)
+            continue
+        groups.append(current)
+        current = [row]
+        if len(groups) >= limit:
             break
+    if current and len(groups) < limit:
+        groups.append(current)
 
     runs: list[dict] = []
-    for key in order[:limit]:
-        entries = groups[key]
-        details = [_parse_detail(item.detail_json) for item in entries]
+    for entries in groups[:limit]:
+        # Chronological details keep symbols in analysis order.
+        details = [
+            _parse_detail(item.detail_json)
+            for item in reversed(entries)
+        ]
         symbols = [
             str(item.get("symbol"))
             for item in details
@@ -309,8 +347,10 @@ def _runs_from_legacy(
         runs.append(
             {
                 "cycle_id": None,
-                "ran_at": key or None,
-                "duration_ms": 0,
+                "ran_at": _normalized_iso(
+                    details[-1].get("ran_at"), entries[0].created_at
+                ),
+                "duration_ms": _legacy_duration_ms(entries),
                 "trigger": None,
                 "status": "completed",
                 "analyzed": sum(

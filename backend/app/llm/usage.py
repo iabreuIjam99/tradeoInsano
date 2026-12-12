@@ -91,10 +91,18 @@ def usage_totals(
     )
     for (raw,) in rows:
         usage = _parse_usage(raw)
-        for key in _USAGE_KEYS:
-            value = _token_value(usage.get(key))
-            if value is not None:
-                totals[key] += value
+        prompt = _token_value(usage.get("prompt_tokens"))
+        completion = _token_value(usage.get("completion_tokens"))
+        total = _token_value(usage.get("total_tokens"))
+        if prompt is not None:
+            totals["prompt_tokens"] += prompt
+        if completion is not None:
+            totals["completion_tokens"] += completion
+        # Some providers omit total_tokens or send 0; derive it so the daily
+        # limit still sees the consumed tokens.
+        if total is None or (total == 0 and (prompt or completion)):
+            total = (prompt or 0) + (completion or 0)
+        totals["total_tokens"] += total
     return totals
 
 

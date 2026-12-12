@@ -361,6 +361,7 @@ def run_analysis_endpoint(
         notifications = processed["notifications"]
 
         detail = _detail(row)
+        detail["cached"] = result.cached
         detail["signal"] = (
             _signal_payload(signal) if signal is not None else None
         )
