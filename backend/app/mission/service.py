@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import json
 import math
-import re
 
 from sqlalchemy.orm import Session
 
+from app.core.symbols import normalize_symbol as normalize_canonical_symbol
 from app.models.mission import Mission
 from app.models.watchlist import WatchlistItem
 
@@ -58,7 +58,6 @@ _MISSION_FIELDS = frozenset(
         "max_positions",
     }
 )
-_SYMBOL_RE = re.compile(r"[A-Z0-9.\-]{1,20}")
 
 
 def _positive_float(value: object, field: str) -> float:
@@ -133,14 +132,13 @@ def _validate_name(value: object) -> str:
 
 
 def _normalize_symbol(value: object) -> str:
-    if not isinstance(value, str):
-        raise ValueError("símbolo inválido")
-    symbol = value.strip().upper()
-    if not _SYMBOL_RE.fullmatch(symbol):
+    """Canonicalize with the shared symbol helper (indices/FX included)."""
+    try:
+        return normalize_canonical_symbol(value)
+    except ValueError as exc:
         raise ValueError(
-            "símbolo inválido: usa 1-20 caracteres A-Z, 0-9, '.' o '-'"
-        )
-    return symbol
+            "símbolo inválido: usa 1-15 caracteres A-Z, 0-9, '.', '-', '^' o '='"
+        ) from exc
 
 
 def _normalize_symbols(values: list[object]) -> list[str]:
@@ -311,8 +309,12 @@ def upsert_mission(db: Session, values: dict[str, object]) -> Mission:
 
     if "universe" in values:
         universe = _validate_universe(db, values["universe"])
+    elif current is not None:
+        # Revalidate the merged (stored) universe on every upsert: a symbol
+        # removed from the watchlist must not survive a partial update.
+        universe = _validate_universe(db, current["universe"])
     elif existing is not None:
-        universe = _existing_universe(existing)
+        universe = _validate_universe(db, _existing_universe(existing))
     else:
         universe = []
 

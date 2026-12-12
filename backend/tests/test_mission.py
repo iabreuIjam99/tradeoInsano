@@ -309,9 +309,51 @@ def test_upsert_normalizes_and_dedupes_universe(db_session):
     assert mission_universe(db_session) == ["AAPL", "MSFT", "BRK.B"]
 
 
+def test_mission_accepts_yahoo_index_and_fx_symbols(db_session):
+    seed_watchlist(db_session, "^GSPC", "EURUSD=X", "AAPL")
+    upsert_mission(
+        db_session,
+        {
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+            "universe": ["^gspc", " eurusd=x ", "aapl"],
+        },
+    )
+
+    assert mission_universe(db_session) == ["^GSPC", "EURUSD=X", "AAPL"]
+    assert _analysis_symbols(db_session) == ["AAPL", "EURUSD=X", "^GSPC"]
+
+
+def test_shared_symbol_normalizer_is_used_by_yahoo():
+    from app.core.symbols import normalize_symbol
+    from app.data import yahoo
+
+    assert normalize_symbol(" ^gspc ") == "^GSPC"
+    assert normalize_symbol("eurusd=x") == "EURUSD=X"
+    assert yahoo.normalize_symbol is normalize_symbol
+    with pytest.raises(ValueError):
+        normalize_symbol("bad symbol!")
+
+
+def test_mission_accepts_fifteen_character_symbol(db_session):
+    symbol = "ABCDEFGHIJKLMNO"
+    assert len(symbol) == 15
+    seed_watchlist(db_session, symbol)
+    upsert_mission(
+        db_session,
+        {
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+            "universe": [symbol],
+        },
+    )
+
+    assert mission_universe(db_session) == [symbol]
+
+
 @pytest.mark.parametrize(
     "universe",
-    ["AAPL", [""], ["AA PL"], ["AAPL!"], ["X" * 21], [123], [None], ["AAPL", 7]],
+    ["AAPL", [""], ["AA PL"], ["AAPL!"], ["X" * 16], [123], [None], ["AAPL", 7]],
 )
 def test_upsert_rejects_invalid_universe(db_session, universe):
     seed_watchlist(db_session, "AAPL")
@@ -386,6 +428,51 @@ def test_mission_universe_matches_mixed_case_watchlist(db_session):
     )
 
     assert _analysis_symbols(db_session) == ["aapl"]
+
+
+def test_partial_update_rejects_symbol_removed_from_watchlist(db_session):
+    seed_watchlist(db_session, "AAPL", "MSFT")
+    upsert_mission(
+        db_session,
+        {
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+            "universe": ["AAPL", "MSFT"],
+        },
+    )
+    db_session.query(WatchlistItem).filter(
+        WatchlistItem.symbol == "MSFT"
+    ).delete()
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="MSFT"):
+        upsert_mission(db_session, {"max_positions": 7})
+
+    mission = get_mission(db_session)
+    assert mission is not None
+    assert mission.max_positions == 5
+    assert mission_settings(db_session)["universe"] == ["AAPL", "MSFT"]
+
+    # An explicit, clean universe fixes the stored payload.
+    upsert_mission(db_session, {"universe": ["AAPL"]})
+    assert mission_universe(db_session) == ["AAPL"]
+
+
+def test_partial_update_accepts_unchanged_valid_universe(db_session):
+    seed_watchlist(db_session, "AAPL", "MSFT")
+    upsert_mission(
+        db_session,
+        {
+            "reference_capital": 10_000.0,
+            "tolerance": "moderada",
+            "universe": ["AAPL", "MSFT"],
+        },
+    )
+
+    mission = upsert_mission(db_session, {"max_positions": 7})
+
+    assert mission.max_positions == 7
+    assert mission_universe(db_session) == ["AAPL", "MSFT"]
 
 
 def test_reference_capital_funds_a_new_account(db_session):
