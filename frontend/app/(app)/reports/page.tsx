@@ -38,6 +38,11 @@ interface ReportSummary {
   equity_end: number | null;
   equity_start_date: string | null;
   equity_end_date: string | null;
+  expected_equity_start_date: string | null;
+  expected_equity_end_date: string | null;
+  provisional: boolean;
+  provisional_reason: string | null;
+  alpha_reason: string | null;
   spy_as_of: string | null;
   return_pct: number | null;
   pnl: number | null;
@@ -202,10 +207,29 @@ function fmtEquityAlignment(summary: ReportSummary): string {
   } else if (summary.equity_start_date) {
     parts.push(`Equity desde ${summary.equity_start_date}`);
   }
+  if (summary.provisional) {
+    if (
+      summary.expected_equity_start_date &&
+      summary.expected_equity_end_date
+    ) {
+      parts.push(
+        `Esperado desde ${summary.expected_equity_start_date} hasta ${summary.expected_equity_end_date}`,
+      );
+    } else if (summary.expected_equity_end_date) {
+      parts.push(`Esperado hasta ${summary.expected_equity_end_date}`);
+    } else if (summary.expected_equity_start_date) {
+      parts.push(`Esperado desde ${summary.expected_equity_start_date}`);
+    }
+  }
   if (summary.spy_as_of) {
     parts.push(`SPY al ${summary.spy_as_of}`);
   }
   return parts.join("; ");
+}
+
+function provisionalText(summary: ReportSummary): string | null {
+  if (!summary.provisional) return null;
+  return summary.provisional_reason ?? "Snapshots no exactos.";
 }
 
 function toneClass(value: number | null | undefined): string {
@@ -268,6 +292,11 @@ function normalizeSummary(value: unknown): ReportSummary {
       equity_end: null,
       equity_start_date: null,
       equity_end_date: null,
+      expected_equity_start_date: null,
+      expected_equity_end_date: null,
+      provisional: false,
+      provisional_reason: null,
+      alpha_reason: null,
       spy_as_of: null,
       return_pct: null,
       pnl: null,
@@ -300,6 +329,27 @@ function normalizeSummary(value: unknown): ReportSummary {
       typeof value.equity_end_date === "string" &&
       value.equity_end_date.length > 0
         ? value.equity_end_date
+        : null,
+    expected_equity_start_date:
+      typeof value.expected_equity_start_date === "string" &&
+      value.expected_equity_start_date.length > 0
+        ? value.expected_equity_start_date
+        : null,
+    expected_equity_end_date:
+      typeof value.expected_equity_end_date === "string" &&
+      value.expected_equity_end_date.length > 0
+        ? value.expected_equity_end_date
+        : null,
+    provisional: value.provisional === true,
+    provisional_reason:
+      typeof value.provisional_reason === "string" &&
+      value.provisional_reason.length > 0
+        ? value.provisional_reason
+        : null,
+    alpha_reason:
+      typeof value.alpha_reason === "string" &&
+      value.alpha_reason.length > 0
+        ? value.alpha_reason
         : null,
     spy_as_of:
       typeof value.spy_as_of === "string" && value.spy_as_of.length > 0
@@ -415,6 +465,17 @@ function KindBadge({ kind }: { kind: string }) {
   return (
     <span className="inline-flex rounded-full border border-tradeo-accent/40 bg-tradeo-accent/10 px-2 py-0.5 text-xs font-medium text-tradeo-accent">
       {kindLabel(kind)}
+    </span>
+  );
+}
+
+function ProvisionalBadge({ reason }: { reason: string | null }) {
+  return (
+    <span
+      className="inline-flex rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-bold tracking-wide text-amber-400"
+      title={reason ?? undefined}
+    >
+      PROVISIONAL
     </span>
   );
 }
@@ -769,6 +830,11 @@ export default function ReportsPage() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <KindBadge kind={detail.kind} />
+                      {summary.provisional && (
+                        <ProvisionalBadge
+                          reason={summary.provisional_reason}
+                        />
+                      )}
                       <h2 className="font-semibold text-tradeo-text">
                         Reporte #{detail.id}
                       </h2>
@@ -780,6 +846,11 @@ export default function ReportsPage() {
                     {fmtEquityAlignment(summary) && (
                       <p className="mt-1 text-xs text-tradeo-muted">
                         {fmtEquityAlignment(summary)}
+                      </p>
+                    )}
+                    {provisionalText(summary) && (
+                      <p className="mt-1 text-xs text-amber-300/90">
+                        {provisionalText(summary)}
                       </p>
                     )}
                   </div>
@@ -831,6 +902,11 @@ export default function ReportsPage() {
                     label="Alpha"
                     value={fmtPct(summary.alpha_pct)}
                     tone={toneClass(summary.alpha_pct)}
+                    hint={
+                      summary.alpha_pct === null && summary.alpha_reason
+                        ? summary.alpha_reason
+                        : undefined
+                    }
                   />
                   <StatCard
                     label="Trades cerrados"
@@ -1003,7 +1079,14 @@ export default function ReportsPage() {
                       className="w-full rounded-lg px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent disabled:opacity-60"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <KindBadge kind={report.kind} />
+                        <span className="flex flex-wrap items-center gap-1">
+                          <KindBadge kind={report.kind} />
+                          {itemSummary.provisional && (
+                            <ProvisionalBadge
+                              reason={itemSummary.provisional_reason}
+                            />
+                          )}
+                        </span>
                         <span className="text-xs text-tradeo-muted">
                           {fmtDate(report.created_at)}
                         </span>
@@ -1014,6 +1097,11 @@ export default function ReportsPage() {
                       {fmtEquityAlignment(itemSummary) && (
                         <p className="text-[10px] text-tradeo-muted">
                           {fmtEquityAlignment(itemSummary)}
+                        </p>
+                      )}
+                      {provisionalText(itemSummary) && (
+                        <p className="text-[10px] text-amber-300/90">
+                          {provisionalText(itemSummary)}
                         </p>
                       )}
                       <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">

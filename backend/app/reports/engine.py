@@ -135,17 +135,22 @@ def _body(summary: dict, spy_reason: str | None) -> str:
         f"Retorno: {ret_text} | "
         f"P&L bruto (sin comisiones): {_money(summary['pnl'])}",
     ]
+    if summary.get("provisional"):
+        reason = summary.get("provisional_reason") or "snapshots no exactos"
+        lines.append(f"Reporte provisional: {reason}")
+    alpha_reason = summary.get("alpha_reason")
+    alpha_suffix = f" ({alpha_reason})" if alpha_reason else ""
     if spy is None:
         lines.append(
             f"SPY: no disponible ({spy_reason or 'sin datos suficientes'})"
         )
+        lines.append(f"Alpha: no disponible{alpha_suffix}")
     else:
-        alpha_text = (
-            f"{alpha * 100:.2f}%" if alpha is not None else "—"
-        )
-        lines.append(
-            f"SPY: {spy * 100:.2f}% | Alpha: {alpha_text}"
-        )
+        lines.append(f"SPY: {spy * 100:.2f}%")
+        if alpha is not None:
+            lines.append(f"Alpha: {alpha * 100:.2f}%")
+        else:
+            lines.append(f"Alpha: no disponible{alpha_suffix}")
     win_text = f"{win * 100:.2f}%" if win is not None else "n/d"
     lines.append(
         f"Trades cerrados: {summary['closed_trades']} | "
@@ -369,11 +374,50 @@ def _generate_report_locked(
         if equity_end_date is not None
         else None
     )
-    alpha = (
-        return_pct - spy_return
-        if return_pct is not None and spy_return is not None
-        else None
+    expected_equity_start_date = start - timedelta(days=1)
+    expected_equity_end_date = end
+    provisional = (
+        equity_start_date != expected_equity_start_date
+        or equity_end_date != expected_equity_end_date
     )
+    provisional_reason = None
+    if provisional:
+        mismatches: list[str] = []
+        if equity_start_date != expected_equity_start_date:
+            actual_start = (
+                equity_start_date.isoformat()
+                if equity_start_date is not None
+                else "sin snapshot exacto"
+            )
+            mismatches.append(
+                f"inicio {actual_start} "
+                f"(esperado {expected_equity_start_date.isoformat()})"
+            )
+        if equity_end_date != expected_equity_end_date:
+            actual_end = (
+                equity_end_date.isoformat()
+                if equity_end_date is not None
+                else "sin snapshot exacto"
+            )
+            mismatches.append(
+                f"fin {actual_end} "
+                f"(esperado {expected_equity_end_date.isoformat()})"
+            )
+        provisional_reason = "snapshots no exactos: " + ", ".join(
+            mismatches
+        )
+
+    alpha_reason = None
+    if provisional:
+        # Never assert alpha against a period that is not the nominal one.
+        alpha = None
+        alpha_reason = provisional_reason
+    else:
+        alpha = (
+            return_pct - spy_return
+            if return_pct is not None and spy_return is not None
+            else None
+        )
 
     closed = (
         db.query(PaperPosition)
@@ -418,6 +462,12 @@ def _generate_report_locked(
             if equity_end_date is not None
             else None
         ),
+        "expected_equity_start_date": (
+            expected_equity_start_date.isoformat()
+        ),
+        "expected_equity_end_date": expected_equity_end_date.isoformat(),
+        "provisional": provisional,
+        "provisional_reason": provisional_reason,
         "spy_as_of": spy_as_of,
         "spy_reason": spy_reason,
         "return_pct": return_pct,
@@ -425,6 +475,7 @@ def _generate_report_locked(
         "gross": True,
         "spy_return_pct": spy_return,
         "alpha_pct": alpha,
+        "alpha_reason": alpha_reason,
         "realized_pnl": realized,
         "closed_trades": len(closed),
         "win_rate": win_rate,
