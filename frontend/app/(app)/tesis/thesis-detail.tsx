@@ -37,13 +37,19 @@ interface BacktestMetrics {
   sharpe: number | null;
   max_drawdown: number | null;
   deflated_sharpe: number | null;
+  n_trades: number | null;
 }
 
 interface BacktestSnapshot {
   id: number | null;
   strategy: string | null;
-  folds: number | null;
   metrics: BacktestMetrics;
+  is_metrics: BacktestMetrics;
+  oos_metrics: BacktestMetrics;
+  segments: number | null;
+  data_hash: string | null;
+  created_at: string | null;
+  n_trials: number | null;
 }
 
 interface DetailSignal {
@@ -136,6 +142,7 @@ function normalizeBacktestMetrics(value: unknown): BacktestMetrics {
       sharpe: null,
       max_drawdown: null,
       deflated_sharpe: null,
+      n_trades: null,
     };
   }
   return {
@@ -143,7 +150,12 @@ function normalizeBacktestMetrics(value: unknown): BacktestMetrics {
     sharpe: asNumber(value.sharpe),
     max_drawdown: asNumber(value.max_drawdown),
     deflated_sharpe: asNumber(value.deflated_sharpe),
+    n_trades: asNumber(value.n_trades),
   };
+}
+
+function normalizeSegmentCount(value: unknown): number | null {
+  return Array.isArray(value) ? value.length : null;
 }
 
 function normalizeBacktest(value: unknown): BacktestSnapshot | null {
@@ -151,8 +163,13 @@ function normalizeBacktest(value: unknown): BacktestSnapshot | null {
   return {
     id: asNumber(value.id),
     strategy: asNullableString(value.strategy),
-    folds: asNumber(value.folds),
     metrics: normalizeBacktestMetrics(value.metrics),
+    is_metrics: normalizeBacktestMetrics(value.is_metrics),
+    oos_metrics: normalizeBacktestMetrics(value.oos_metrics),
+    segments: normalizeSegmentCount(value.segments),
+    data_hash: asNullableString(value.data_hash),
+    created_at: asNullableString(value.created_at),
+    n_trials: asNumber(value.n_trials),
   };
 }
 
@@ -288,6 +305,11 @@ function MiniStat({
   );
 }
 
+function shortHash(value: string | null): string {
+  if (!value) return "—";
+  return value.length > 12 ? `${value.slice(0, 12)}…` : value;
+}
+
 export function ThesisDetailView({ detail }: { detail: ThesisDetail }) {
   const action = metaFor(ACTION_META, detail.action);
   const gate = metaFor(GATE_META, detail.gate_status);
@@ -387,6 +409,36 @@ export function ThesisDetailView({ detail }: { detail: ThesisDetail }) {
                 : "Sin motivos registrados."}
             </p>
           )}
+          <p className="mt-2 border-t border-tradeo-border pt-2 text-xs text-tradeo-muted">
+            Evidencia del gate:{" "}
+            {backtest ? (
+              <>
+                <span className="text-tradeo-text">
+                  {backtest.strategy || "—"}
+                </span>{" "}
+                · {backtest.segments ?? "—"} pliegues OOS ·{" "}
+                <span className="tabular-nums">
+                  {fmtNum(backtest.metrics.n_trades, 0)}
+                </span>{" "}
+                operaciones ·{" "}
+                <span
+                  className="break-all font-mono"
+                  title={backtest.data_hash ?? undefined}
+                >
+                  {shortHash(backtest.data_hash)}
+                </span>{" "}
+                · {fmtDate(backtest.created_at)} ·{" "}
+                <a
+                  href="#tesis-backtest"
+                  className="text-tradeo-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-tradeo-accent"
+                >
+                  Ver detalle
+                </a>
+              </>
+            ) : (
+              "sin backtest registrado."
+            )}
+          </p>
         </div>
       </Card>
 
@@ -397,50 +449,137 @@ export function ThesisDetailView({ detail }: { detail: ThesisDetail }) {
         </p>
       </Card>
 
-      <Card className="p-5 space-y-4">
-        <div>
-          <h2 className="font-semibold text-tradeo-text">Backtest</h2>
-          {backtest ? (
-            <p className="mt-0.5 text-xs text-tradeo-muted">
-              #{backtest.id ?? detail.backtest_run_id ?? "—"} ·{" "}
-              {backtest.strategy || "—"}
-              {backtest.folds !== null ? ` · ${backtest.folds} folds` : ""}
-            </p>
-          ) : (
-            <p className="mt-0.5 text-xs text-tradeo-muted">
-              Sin backtest asociado: el gate no puede aprobar sin evidencia
-              cuantitativa.
-            </p>
-          )}
-        </div>
-        {backtest && (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat
-              label="Retorno total"
-              value={fmtPct(backtest.metrics.total_return)}
-              tone={pnlTone(backtest.metrics.total_return)}
-            />
-            <MiniStat
-              label="Sharpe"
-              value={fmtNum(backtest.metrics.sharpe)}
-            />
-            <MiniStat
-              label="Max drawdown"
-              value={fmtPct(backtest.metrics.max_drawdown, 2)}
-              tone={
-                backtest.metrics.max_drawdown !== null &&
-                backtest.metrics.max_drawdown > 0
-                  ? "text-red-400"
-                  : "text-tradeo-text"
-              }
-            />
-            <MiniStat
-              label="Deflated Sharpe"
-              value={fmtPct(backtest.metrics.deflated_sharpe)}
-            />
+      <div id="tesis-backtest" className="scroll-mt-6">
+        <Card className="p-5 space-y-4">
+          <div>
+            <h2 className="font-semibold text-tradeo-text">Backtest</h2>
+            {backtest ? (
+              <p className="mt-0.5 text-xs text-tradeo-muted">
+                #{backtest.id ?? detail.backtest_run_id ?? "—"} ·{" "}
+                {backtest.strategy || "—"}
+                {backtest.segments !== null
+                  ? ` · ${backtest.segments} pliegues OOS`
+                  : ""}
+              </p>
+            ) : (
+              <p className="mt-0.5 text-xs text-tradeo-muted">
+                Sin backtest asociado: el gate no puede aprobar sin evidencia
+                cuantitativa.
+              </p>
+            )}
           </div>
-        )}
-      </Card>
+
+          {backtest && (
+            <>
+              <section className="space-y-2" aria-label="Muestra completa">
+                <h3 className="text-xs font-medium uppercase tracking-wide text-tradeo-muted">
+                  Muestra completa
+                </h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <MiniStat
+                    label="Retorno total"
+                    value={fmtPct(backtest.metrics.total_return)}
+                    tone={pnlTone(backtest.metrics.total_return)}
+                  />
+                  <MiniStat
+                    label="Sharpe"
+                    value={fmtNum(backtest.metrics.sharpe)}
+                  />
+                  <MiniStat
+                    label="Máx. drawdown"
+                    value={fmtPct(backtest.metrics.max_drawdown, 2)}
+                    tone={
+                      backtest.metrics.max_drawdown !== null &&
+                      backtest.metrics.max_drawdown > 0
+                        ? "text-red-400"
+                        : "text-tradeo-text"
+                    }
+                  />
+                  <MiniStat
+                    label="Sharpe deflactado (prob.)"
+                    value={fmtPct(backtest.metrics.deflated_sharpe)}
+                  />
+                </div>
+              </section>
+
+              <section
+                className="space-y-2"
+                aria-label="Fuera de muestra (walk-forward)"
+              >
+                <h3 className="text-xs font-medium uppercase tracking-wide text-tradeo-muted">
+                  Fuera de muestra (walk-forward)
+                </h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <MiniStat
+                    label="Retorno OOS"
+                    value={fmtPct(backtest.oos_metrics.total_return)}
+                    tone={pnlTone(backtest.oos_metrics.total_return)}
+                  />
+                  <MiniStat
+                    label="Sharpe OOS"
+                    value={fmtNum(backtest.oos_metrics.sharpe)}
+                  />
+                  <MiniStat
+                    label="Máx. drawdown OOS"
+                    value={fmtPct(backtest.oos_metrics.max_drawdown, 2)}
+                    tone={
+                      backtest.oos_metrics.max_drawdown !== null &&
+                      backtest.oos_metrics.max_drawdown > 0
+                        ? "text-red-400"
+                        : "text-tradeo-text"
+                    }
+                  />
+                </div>
+              </section>
+
+              <dl className="grid gap-x-5 gap-y-2 border-t border-tradeo-border pt-3 text-xs text-tradeo-muted sm:grid-cols-2">
+                <div className="flex items-center gap-1">
+                  <dt>Pliegues OOS:</dt>
+                  <dd
+                    className="text-tradeo-text tabular-nums"
+                    title="Segmentos walk-forward persistidos"
+                  >
+                    {backtest.segments ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex items-center gap-1">
+                  <dt>Operaciones:</dt>
+                  <dd className="text-tradeo-text tabular-nums">
+                    {fmtNum(backtest.metrics.n_trades, 0)}
+                  </dd>
+                </div>
+                <div className="flex items-center gap-1">
+                  <dt>Estrategia:</dt>
+                  <dd className="text-tradeo-text">
+                    {backtest.strategy || "—"}
+                  </dd>
+                </div>
+                <div className="flex items-center gap-1">
+                  <dt>data_hash:</dt>
+                  <dd
+                    className="break-all font-mono text-tradeo-text"
+                    title={backtest.data_hash ?? undefined}
+                  >
+                    {shortHash(backtest.data_hash)}
+                  </dd>
+                </div>
+                <div className="flex items-center gap-1">
+                  <dt>Creado:</dt>
+                  <dd className="text-tradeo-text tabular-nums">
+                    {fmtDate(backtest.created_at)}
+                  </dd>
+                </div>
+                <div className="flex items-center gap-1">
+                  <dt>Pruebas del catálogo:</dt>
+                  <dd className="text-tradeo-text tabular-nums">
+                    {fmtNum(backtest.n_trials, 0)}
+                  </dd>
+                </div>
+              </dl>
+            </>
+          )}
+        </Card>
+      </div>
 
       <Card className="p-5 space-y-3">
         <h2 className="font-semibold text-tradeo-text">
@@ -598,18 +737,22 @@ export function ThesisDetailView({ detail }: { detail: ThesisDetail }) {
                 value={positionStatusLabel(outcome.status)}
               />
               <MiniStat
-                label="Precio actual"
+                label={
+                  outcome.status === "closed"
+                    ? "Precio de salida"
+                    : "Precio actual"
+                }
                 value={fmtMoney(outcome.current_price)}
               />
               <MiniStat
                 label="P&L"
                 value={fmtMoney(outcome.pnl)}
-                tone={pnlTone(outcome.pnl)}
+                tone={pnlTone(outcome.pnl_pct)}
               />
               <MiniStat
                 label="P&L %"
                 value={fmtPct(outcome.pnl_pct, 2)}
-                tone={pnlTone(outcome.pnl)}
+                tone={pnlTone(outcome.pnl_pct)}
               />
             </div>
             <p className="text-xs text-tradeo-muted">
