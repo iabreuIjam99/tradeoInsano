@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime, timedelta
 
 import pytest
 
 from app.core.timeutils import today_local
+from app.models.audit import AuditEvent
 from app.models.bar import Bar
 from app.models.paper import PaperAccount, PaperPosition
 from app.models.real import RealPosition
@@ -350,3 +352,345 @@ def test_import_csv_rejects_more_than_200_rows(db_session):
         import_real_positions_csv(db_session, "\n".join(lines))
 
     assert db_session.query(RealPosition).count() == 0
+
+
+# --- API: authenticated read-only CRUD and CSV import ---------------------
+
+
+def _auth(client) -> dict:
+    client.post("/api/auth/setup", json={"password": "secreto123"})
+    resp = client.post("/api/auth/login", json={"password": "secreto123"})
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+_REAL_ROUTES = (
+    ("get", "/api/real-portfolio", {}),
+    (
+        "post",
+        "/api/real-portfolio",
+        {"json": {"symbol": "AAPL", "quantity": 1, "avg_cost": 10}},
+    ),
+    ("put", "/api/real-portfolio/1", {"json": {"quantity": 2}}),
+    ("delete", "/api/real-portfolio/1", {}),
+    (
+        "post",
+        "/api/real-portfolio/import",
+        {"json": {"csv": "symbol,quantity,avg_cost\nAAPL,1,10\n"}},
+    ),
+)
+
+
+@pytest.mark.parametrize(("method", "path", "kwargs"), _REAL_ROUTES)
+def test_real_routes_require_auth(client, method, path, kwargs):
+    response = getattr(client, method)(path, **kwargs)
+
+    assert response.status_code == 401
+
+
+def test_real_crud_round_trip(client):
+    auth = _auth(client)
+
+    created = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={
+            "symbol": "  aapl  ",
+            "quantity": 2,
+            "avg_cost": 150.5,
+            "opened_at": "2025-01-02",
+            "notes": "manual",
+        },
+    )
+
+    assert created.status_code == 201
+    row = created.json()
+    assert row["symbol"] == "AAPL"
+    assert row["opened_at"] == "2025-01-02"
+    position_id = row["id"]
+
+    listing = client.get("/api/real-portfolio", headers=auth)
+
+    assert listing.status_code == 200
+    snapshot = listing.json()
+    assert snapshot["read_only"] is True
+    assert snapshot["simulated"] is False
+    assert [item["symbol"] for item in snapshot["positions"]] == ["AAPL"]
+    assert snapshot["positions"][0]["id"] == position_id
+
+    updated = client.put(
+        f"/api/real-portfolio/{position_id}",
+        headers=auth,
+        json={"quantity": 3.5},
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["quantity"] == pytest.approx(3.5)
+    assert updated.json()["avg_cost"] == pytest.approx(150.5)
+    assert updated.json()["notes"] == "manual"
+
+    deleted = client.delete(f"/api/real-portfolio/{position_id}", headers=auth)
+
+    assert deleted.status_code == 204
+    assert client.get("/api/real-portfolio", headers=auth).json()["positions"] == []
+    assert (
+        client.delete(f"/api/real-portfolio/{position_id}", headers=auth).status_code
+        == 404
+    )
+
+
+def test_real_create_rejects_duplicate_and_invalid(client):
+    auth = _auth(client)
+    body = {"symbol": "AAPL", "quantity": 1, "avg_cost": 10}
+
+    assert (
+        client.post("/api/real-portfolio", headers=auth, json=body).status_code
+        == 201
+    )
+    assert (
+        client.post("/api/real-portfolio", headers=auth, json=body).status_code
+        == 409
+    )
+
+    for bad in (
+        {"symbol": "BRK/B", "quantity": 1, "avg_cost": 10},
+        {"symbol": "MSFT", "quantity": 0, "avg_cost": 10},
+        {"symbol": "MSFT", "quantity": 1, "avg_cost": -1},
+        {"symbol": "MSFT", "quantity": "nan", "avg_cost": 10},
+        {"symbol": "MSFT", "quantity": "inf", "avg_cost": 10},
+        {"symbol": "MSFT", "quantity": True, "avg_cost": 10},
+        {"symbol": "MSFT", "quantity": 1, "avg_cost": 10, "notes": "x" * 501},
+        {"symbol": "MSFT", "quantity": 1, "avg_cost": 10, "extra": 1},
+        {
+            "symbol": "MSFT",
+            "quantity": 1,
+            "avg_cost": 10,
+            "opened_at": (today_local() + timedelta(days=1)).isoformat(),
+        },
+    ):
+        response = client.post("/api/real-portfolio", headers=auth, json=bad)
+        assert response.status_code == 422, bad
+
+    assert len(client.get("/api/real-portfolio", headers=auth).json()["positions"]) == 1
+
+
+def test_real_update_partial_and_errors(client):
+    auth = _auth(client)
+    first = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={"symbol": "AAPL", "quantity": 1, "avg_cost": 10, "notes": "core"},
+    ).json()
+    second = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={"symbol": "MSFT", "quantity": 1, "avg_cost": 20},
+    ).json()
+
+    path = f"/api/real-portfolio/{first['id']}"
+    assert client.put(path, headers=auth, json={}).status_code == 422
+    assert client.put(path, headers=auth, json={"unknown": 1}).status_code == 422
+    assert client.put(path, headers=auth, json={"quantity": 0}).status_code == 422
+    assert client.put(path, headers=auth, json={"symbol": "AAPL!"}).status_code == 422
+    assert (
+        client.put(
+            path,
+            headers=auth,
+            json={
+                "opened_at": (today_local() + timedelta(days=1)).isoformat()
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(path, headers=auth, json={"symbol": "MSFT"}).status_code == 409
+    )
+    assert (
+        client.put("/api/real-portfolio/99999", headers=auth, json={"quantity": 2})
+        .status_code
+        == 404
+    )
+
+    normalized = client.put(path, headers=auth, json={"symbol": "aapl"})
+    assert normalized.status_code == 200
+    assert normalized.json()["symbol"] == "AAPL"
+    assert second["id"] != first["id"]
+
+
+def test_real_import_csv_partial(client):
+    auth = _auth(client)
+    body = (
+        "symbol,quantity,avg_cost\n"
+        "AAPL,2,150\n"
+        "BAD,0,10\n"
+        "MSFT,5,200\n"
+    )
+
+    first = client.post(
+        "/api/real-portfolio/import", headers=auth, json={"csv": body}
+    )
+
+    assert first.status_code == 200
+    payload = first.json()
+    assert payload["imported"] == 2
+    assert payload["updated"] == 0
+    assert len(payload["errors"]) == 1
+    assert payload["errors"][0]["line"] == 3
+
+    second = client.post(
+        "/api/real-portfolio/import",
+        headers=auth,
+        json={"csv": "symbol,quantity,avg_cost\nAAPL,3,151\n"},
+    )
+
+    assert second.status_code == 200
+    assert second.json() == {"imported": 0, "updated": 1, "errors": []}
+    positions = client.get("/api/real-portfolio", headers=auth).json()["positions"]
+    assert [item["symbol"] for item in positions] == ["AAPL", "MSFT"]
+    assert positions[0]["quantity"] == pytest.approx(3.0)
+
+
+def test_real_import_csv_rejects_bad_payload(client):
+    auth = _auth(client)
+
+    assert (
+        client.post(
+            "/api/real-portfolio/import",
+            headers=auth,
+            json={"csv": "symbol\nAAPL\n"},
+        ).status_code
+        == 422
+    )
+
+    too_many = "\n".join(
+        ["symbol,quantity,avg_cost"]
+        + [f"S{index},1,10" for index in range(201)]
+    )
+    too_many_response = client.post(
+        "/api/real-portfolio/import", headers=auth, json={"csv": too_many}
+    )
+
+    assert too_many_response.status_code == 422
+    assert "200" in too_many_response.json()["detail"]
+    assert client.post(
+        "/api/real-portfolio/import", headers=auth, json={}
+    ).status_code == 422
+    assert client.get("/api/real-portfolio", headers=auth).json()["positions"] == []
+
+
+def test_real_snapshot_does_not_create_paper_account(client, db):
+    auth = _auth(client)
+    client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={"symbol": "AAPL", "quantity": 2, "avg_cost": 100},
+    )
+
+    client.get("/api/real-portfolio", headers=auth)
+    client.post(
+        "/api/real-portfolio/import",
+        headers=auth,
+        json={"csv": "symbol,quantity,avg_cost\nMSFT,1,20\n"},
+    )
+
+    assert db.query(PaperAccount).count() == 0
+    assert db.query(PaperPosition).count() == 0
+
+
+def test_real_audit_detail_has_no_notes(client, db):
+    auth = _auth(client)
+    secret_note = "nota-privada-de-cartera"
+    created = client.post(
+        "/api/real-portfolio",
+        headers=auth,
+        json={
+            "symbol": "AAPL",
+            "quantity": 1,
+            "avg_cost": 10,
+            "notes": secret_note,
+        },
+    ).json()
+    client.put(
+        f"/api/real-portfolio/{created['id']}",
+        headers=auth,
+        json={"notes": f"{secret_note}-2"},
+    )
+    client.post(
+        "/api/real-portfolio/import",
+        headers=auth,
+        json={"csv": "symbol,quantity,avg_cost\nMSFT,1,20\n"},
+    )
+    client.delete(f"/api/real-portfolio/{created['id']}", headers=auth)
+
+    actions = {
+        row.action: row.detail_json
+        for row in db.query(AuditEvent)
+        .filter(AuditEvent.action.like("real_portfolio.%"))
+        .all()
+    }
+
+    assert set(actions) == {
+        "real_portfolio.created",
+        "real_portfolio.updated",
+        "real_portfolio.deleted",
+        "real_portfolio.imported",
+    }
+    assert "AAPL" in actions["real_portfolio.created"]
+    assert "AAPL" in actions["real_portfolio.deleted"]
+    assert '"imported": 1' in actions["real_portfolio.imported"]
+    assert all(secret_note not in detail for detail in actions.values())
+
+
+def _registered_routes(app):
+    """Yield ``(path, methods)`` for every effective route in ``app``.
+
+    FastAPI 0.167 keeps included routers lazily, so walk their resolved
+    candidates when present; older versions expose plain routes.
+    """
+
+    def walk(routes):
+        for route in routes:
+            candidates = getattr(route, "effective_candidates", None)
+            if callable(candidates):
+                yield from walk(candidates())
+            elif getattr(route, "path", None):
+                yield route.path, set(route.methods or ())
+
+    return list(walk(app.routes))
+
+
+def test_real_router_has_no_trading_routes(client):
+    routes = [
+        (path, methods)
+        for path, methods in _registered_routes(client.app)
+        if path.startswith("/api/real-portfolio")
+    ]
+
+    assert {path for path, _ in routes} == {
+        "/api/real-portfolio",
+        "/api/real-portfolio/import",
+        "/api/real-portfolio/{position_id}",
+    }
+    for path, methods in routes:
+        lowered = path.lower()
+        for word in ("order", "trade", "execute", "broker"):
+            assert word not in lowered, path
+        assert methods <= {"GET", "POST", "PUT", "DELETE"}, (path, methods)
+    assert {method for _, methods in routes for method in methods} == {
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE",
+    }
+    assert dict(routes)["/api/real-portfolio/import"] == {"POST"}
+
+
+def test_app_imports_no_broker_or_order_module():
+    offenders = [
+        name
+        for name in sys.modules
+        if (name == "app" or name.startswith("app."))
+        and ("broker" in name or "order" in name)
+    ]
+
+    assert offenders == []
