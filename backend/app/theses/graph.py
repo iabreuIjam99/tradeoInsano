@@ -20,6 +20,9 @@ from app.models.thesis import Thesis
 from app.portfolio.service import latest_price_details
 
 NO_PRICE_REASON = "Sin precio de cierre disponible"
+NO_ENTRY_PRICE_REASON = "Sin precio de entrada registrado"
+NO_EXIT_PRICE_REASON = "Sin precio de salida disponible"
+PRE_ENTRY_PRICE_REASON = "Sin precio posterior a la entrada"
 
 
 def _json_list(raw: str | None) -> list:
@@ -54,8 +57,10 @@ def position_outcome(db: Session, position: PaperPosition) -> dict:
     """Return the hypothetical result of one paper position.
 
     A closed position uses its exit price/date; an open one uses the latest
-    stored close. Without a usable price ``pnl`` is ``None`` and ``reason``
-    explains why, so callers never display a fake zero.
+    stored close only when that bar is dated on/after ``entry_date`` (the same
+    guard ``portfolio_snapshot`` applies). Without a usable price ``pnl`` is
+    ``None`` and a specific ``reason`` explains why, so callers never display
+    a fake zero or a P&L for a period before the trade existed.
     """
     quantity = _finite(position.quantity) or 0.0
     entry = _finite(position.entry_price)
@@ -63,26 +68,44 @@ def position_outcome(db: Session, position: PaperPosition) -> dict:
     as_of: str | None = None
     price: float | None = None
     pnl: float | None = None
+    reason: str | None = None
 
     if status == "closed":
         price = _finite(position.exit_price)
         if position.exit_date is not None:
             as_of = position.exit_date.isoformat()
-        realized = _finite(position.realized_pnl)
-        if realized is not None:
-            pnl = realized
-        elif price is not None and entry is not None:
-            pnl = (price - entry) * quantity
+        if price is None:
+            reason = NO_EXIT_PRICE_REASON
+        elif entry is None:
+            reason = NO_ENTRY_PRICE_REASON
+        else:
+            realized = _finite(position.realized_pnl)
+            pnl = (
+                realized
+                if realized is not None
+                else (price - entry) * quantity
+            )
     else:
-        symbol = str(position.symbol).strip().upper()
-        detail = latest_price_details(db, [symbol]).get(symbol)
-        if detail is not None:
-            price = _finite(detail.get("price"))
-            day = detail.get("date")
-            if day is not None:
-                as_of = day.isoformat()
-        if price is not None and entry is not None:
-            pnl = (price - entry) * quantity
+        if position.entry_date is None:
+            reason = PRE_ENTRY_PRICE_REASON
+        else:
+            symbol = str(position.symbol).strip().upper()
+            detail = latest_price_details(db, [symbol]).get(symbol)
+            if detail is None:
+                reason = NO_PRICE_REASON
+            else:
+                day = detail.get("date")
+                if day is None or day < position.entry_date:
+                    reason = PRE_ENTRY_PRICE_REASON
+                else:
+                    price = _finite(detail.get("price"))
+                    if price is None:
+                        reason = NO_PRICE_REASON
+                    elif entry is None:
+                        reason = NO_ENTRY_PRICE_REASON
+                    else:
+                        as_of = day.isoformat()
+                        pnl = (price - entry) * quantity
 
     cost = (entry or 0.0) * quantity
     pnl_pct = pnl / cost if pnl is not None and cost > 0 else None
@@ -95,8 +118,10 @@ def position_outcome(db: Session, position: PaperPosition) -> dict:
         "pnl_pct": pnl_pct,
         "as_of": as_of,
     }
-    if price is None or pnl is None:
-        outcome["reason"] = NO_PRICE_REASON
+    if reason is None and (price is None or pnl is None):
+        reason = NO_PRICE_REASON
+    if reason is not None:
+        outcome["reason"] = reason
     return outcome
 
 

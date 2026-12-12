@@ -12,7 +12,11 @@ from app.models.mission import Mission
 from app.models.paper import PaperPosition
 from app.models.signal import Signal
 from app.models.thesis import Thesis
-from app.theses.graph import thesis_graph
+from app.theses.graph import (
+    NO_EXIT_PRICE_REASON,
+    PRE_ENTRY_PRICE_REASON,
+    thesis_graph,
+)
 
 EVIDENCE = [
     {
@@ -120,12 +124,13 @@ def add_position(
     exit_price: float | None = None,
     exit_date: date | None = None,
     realized_pnl: float | None = None,
+    entry_date: date = date(2024, 1, 2),
 ) -> PaperPosition:
     row = PaperPosition(
         symbol=thesis.symbol,
         quantity=10.0,
         entry_price=100.0,
-        entry_date=date(2024, 1, 2),
+        entry_date=entry_date,
         stop=95.0,
         target=110.0,
         thesis_id=thesis.id,
@@ -299,6 +304,45 @@ def test_graph_without_price_has_null_pnl_and_reason(client, db):
     assert result["pnl_pct"] is None
     assert result["as_of"] is None
     assert result["reason"]
+
+
+def test_graph_open_result_ignores_bar_before_entry(client, db):
+    thesis = add_thesis(db)
+    signal = add_signal(db, thesis)
+    position = add_position(db, thesis, signal)
+    add_bar(db, day=date(2024, 1, 1), close=99.0)
+
+    graph = thesis_graph(db)
+    result = nodes_by_id(graph)[f"result:{position.id}"]
+
+    assert result["current_price"] is None
+    assert result["pnl"] is None
+    assert result["pnl_pct"] is None
+    assert result["as_of"] is None
+    assert result["reason"] == PRE_ENTRY_PRICE_REASON
+
+
+def test_graph_closed_result_without_exit_price_has_null_pnl(client, db):
+    thesis = add_thesis(db)
+    signal = add_signal(db, thesis)
+    position = add_position(
+        db,
+        thesis,
+        signal,
+        status="closed",
+        exit_date=date(2024, 1, 10),
+        realized_pnl=100.0,
+    )
+    add_bar(db)
+
+    graph = thesis_graph(db)
+    result = nodes_by_id(graph)[f"result:{position.id}"]
+
+    assert result["current_price"] is None
+    assert result["pnl"] is None
+    assert result["pnl_pct"] is None
+    assert result["reason"] == NO_EXIT_PRICE_REASON
+    assert NO_EXIT_PRICE_REASON != PRE_ENTRY_PRICE_REASON
 
 
 def test_graph_includes_every_signal_and_position(client, db):
@@ -490,3 +534,35 @@ def test_detail_outcome_without_price_has_reason(client, db):
     assert body["outcome"]["pnl"] is None
     assert body["outcome"]["pnl_pct"] is None
     assert body["outcome"]["reason"]
+
+
+def test_detail_open_outcome_ignores_bar_before_entry(client, db):
+    headers = auth_headers(client)
+    thesis = add_thesis(db)
+    signal = add_signal(db, thesis)
+    add_position(db, thesis, signal)
+    add_bar(db, day=date(2024, 1, 1), close=99.0)
+
+    body = client.get(
+        f"/api/analysis/theses/{thesis.id}", headers=headers
+    ).json()
+
+    assert body["outcome"]["current_price"] is None
+    assert body["outcome"]["pnl"] is None
+    assert body["outcome"]["pnl_pct"] is None
+    assert body["outcome"]["as_of"] is None
+    assert body["outcome"]["reason"] == PRE_ENTRY_PRICE_REASON
+
+
+def test_detail_signal_follows_position_signal_id(client, db):
+    headers = auth_headers(client)
+    thesis = add_thesis(db)
+    first = add_signal(db, thesis, dedupe_key="first")
+    add_signal(db, thesis, dedupe_key="second")
+    add_position(db, thesis, first)
+
+    body = client.get(
+        f"/api/analysis/theses/{thesis.id}", headers=headers
+    ).json()
+
+    assert body["signal"]["id"] == first.id

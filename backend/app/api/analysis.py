@@ -267,6 +267,22 @@ def _latest_position(db: Session, thesis_id: int) -> PaperPosition | None:
     )
 
 
+def _detail_signal(
+    db: Session, thesis_id: int, position: PaperPosition | None
+) -> Signal | None:
+    """Prefer the signal that actually opened the position.
+
+    A position can outlive later signals for the same thesis, so using the
+    position's ``signal_id`` keeps the detail coherent with the outcome.
+    Falls back to the latest thesis signal when the position has none.
+    """
+    if position is not None and position.signal_id is not None:
+        signal = db.get(Signal, position.signal_id)
+        if signal is not None:
+            return signal
+    return _latest_signal(db, thesis_id)
+
+
 def _chart_vision(row: Thesis) -> dict | None:
     for item in _json_list(row.evidence_json):
         if isinstance(item, dict) and item.get("kind") == "chart_vision":
@@ -433,8 +449,8 @@ def get_thesis(
     if row is None:
         raise HTTPException(status_code=404, detail="Thesis not found")
     detail = _detail(row)
-    signal = _latest_signal(db, row.id)
     position = _latest_position(db, row.id)
+    signal = _detail_signal(db, row.id, position)
     detail["signal"] = _signal_payload(signal) if signal is not None else None
     detail["position"] = (
         _position_payload(position) if position is not None else None
