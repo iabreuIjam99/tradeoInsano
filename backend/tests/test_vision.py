@@ -463,6 +463,34 @@ def test_observe_chart_redacts_key_from_model_text(
     assert "sk-canary" not in row.observation
 
 
+def test_observe_chart_redacts_key_from_model(
+    db_session, png_bytes
+):
+    fake = FakeVisionClient(
+        [
+            LLMResult(
+                content=vision_json(),
+                model="sk-canary",
+                usage={},
+            )
+        ]
+    )
+
+    result = observe_chart(
+        db_session, "AAPL", fake, settings=SETTINGS, image=png_bytes
+    )
+
+    row = db_session.query(ChartObservation).one()
+    evidence = vision_evidence(result, "AAPL")
+    assert result["status"] == "ok"
+    assert result["model"] == "***"
+    assert "sk-canary" not in json.dumps(result)
+    assert "sk-canary" not in row.model
+    assert evidence is not None
+    assert evidence["model"] == "***"
+    assert "sk-canary" not in json.dumps(evidence)
+
+
 def test_observe_chart_unexpected_error_is_sanitized(
     db_session, png_bytes
 ):
@@ -1354,4 +1382,111 @@ def test_analysis_endpoint_works_without_vision(client, db):
     )
     assert len(skipped) == 1
     assert json.loads(skipped[0].detail_json)["reason"] == "not_configured"
+
+
+class FailingAfterVisionLLM:
+    """Two valid role calls, then a provider error on synthesis."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.closed = False
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        self.calls += 1
+        if self.calls == 1:
+            payload = TECHNICAL
+        elif self.calls == 2:
+            payload = NEWS
+        else:
+            raise LLMError("LLM timeout")
+        return LLMResult(
+            content=json.dumps(payload), model="fake-main", usage={}
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_analysis_endpoint_audits_vision_after_late_failure(client, db):
+    headers = _auth(client)
+    seed_pipeline_market(db)
+    failing = FailingAfterVisionLLM()
+    client.app.dependency_overrides[get_llm] = lambda: failing
+    session = FakeVisionSession(vision_ok())
+    client.app.dependency_overrides[get_vision_session] = lambda: session
+
+    response = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert response.status_code == 502
+    assert session.calls == 1
+    observed = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 1
+    detail = json.loads(observed[0].detail_json)
+    assert detail["symbol"] == "AAPL"
+    assert detail["status"] == "ok"
+
+
+def test_analysis_endpoint_audits_skip_after_late_failure(client, db):
+    headers = _auth(client)
+    seed_pipeline_market(db)
+    failing = FailingAfterVisionLLM()
+    client.app.dependency_overrides[get_llm] = lambda: failing
+
+    response = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert response.status_code == 502
+    skipped = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.skipped")
+        .all()
+    )
+    assert len(skipped) == 1
+    assert json.loads(skipped[0].detail_json)["reason"] == "not_configured"
+
+
+def test_analysis_endpoint_redacts_provider_model(client, db):
+    headers = _auth(client)
+    seed_pipeline_market(db)
+    fake_llm = FakePipelineLLM()
+    client.app.dependency_overrides[get_llm] = lambda: fake_llm
+    leaky = FakeVisionClient(
+        [LLMResult(content=vision_json(), model="sk-canary", usage={})]
+    )
+    session = VisionSession(db, client=leaky, settings=SETTINGS)
+    client.app.dependency_overrides[get_vision_session] = lambda: session
+
+    try:
+        response = client.post(
+            "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+        )
+    finally:
+        session.close()
+
+    assert response.status_code == 200
+    assert "sk-canary" not in response.text
+    chart = [
+        item
+        for item in response.json()["evidence"]
+        if item["kind"] == "chart_vision"
+    ]
+    assert len(chart) == 1
+    assert chart[0]["model"] == "***"
+
+    audits = client.get("/api/audit?limit=100", headers=headers)
+    assert audits.status_code == 200
+    assert "sk-canary" not in audits.text
+    detail = next(
+        item
+        for item in audits.json()
+        if item["action"] == "vision.observed"
+    )
+    assert detail["detail"]["model"] == "***"
 

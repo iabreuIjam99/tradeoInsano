@@ -525,6 +525,8 @@ def observe_chart(
         if isinstance(result.model, str) and result.model
         else merged["model"] or ""
     )
+    # The provider controls this field: never persist a secret it echoes.
+    model = _redact(model, merged)[:100]
 
     if int(merged["cache_days"]) > 0:
         try:
@@ -575,6 +577,65 @@ def vision_evidence(result: dict, symbol: str) -> dict | None:
     }
 
 
+def _session_secret(session: object) -> str:
+    """Read the session's configured key without exposing it in public API."""
+    settings = getattr(session, "_settings", None)
+    if isinstance(settings, dict):
+        secret = settings.get("api_key")
+        if isinstance(secret, str):
+            return secret
+    return ""
+
+
+def _sanitized_text(value: object, secret: str, limit: int) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    return _redact(value, {"api_key": secret})[:limit]
+
+
+def vision_gate_required(session: object) -> bool:
+    """Gate on vision only when a configured session can actually send images."""
+    stats = getattr(session, "stats", None) or {}
+    if not stats.get("configured"):
+        return False
+    if not getattr(session, "supports_images", True):
+        return False
+    return bool(getattr(session, "gate_required", False))
+
+
+def vision_audit_event(
+    session: object, result: object, *, symbol: str | None = None
+) -> tuple[str, dict] | None:
+    """Return the audit action and sanitized detail for one observation.
+
+    A provider-echoed secret in ``model``/``reason`` is redacted before it can
+    reach the audit trail. ``None`` means there is nothing to audit (skipped).
+    """
+    if not isinstance(result, dict):
+        return None
+    secret = _session_secret(session)
+    raw_symbol = result.get("symbol") or symbol or ""
+    name = str(raw_symbol)[:40]
+    status = result.get("status")
+    if status in ("ok", "cached"):
+        return "vision.observed", {
+            "symbol": name,
+            "status": status,
+            "model": _sanitized_text(result.get("model"), secret, 100),
+            "image_hash": _sanitized_text(
+                result.get("image_hash"), secret, 100
+            ),
+            "as_of": _sanitized_text(result.get("as_of"), secret, 40),
+        }
+    if status == "failed":
+        return "vision.failed", {
+            "symbol": name,
+            "reason": _sanitized_text(result.get("reason"), secret, 200)
+            or "vision error",
+        }
+    return None
+
+
 class VisionSession:
     """Per-cycle vision budget and cache-aware observation helper."""
 
@@ -613,6 +674,17 @@ class VisionSession:
     @property
     def gate_required(self) -> bool:
         return bool(self._settings["gate_required"])
+
+    def _sanitize_result(self, result: dict) -> dict:
+        """Redact provider-controlled text before it leaves the session."""
+        if not isinstance(result, dict):
+            return result
+        sanitized = dict(result)
+        for key in ("model", "summary", "observation", "reason"):
+            value = sanitized.get(key)
+            if isinstance(value, str):
+                sanitized[key] = _redact(value, self._settings)
+        return sanitized
 
     def observe(self, db: Session, symbol: str) -> dict:
         """Observe one symbol; cap real provider calls, not cache hits."""
@@ -662,7 +734,7 @@ class VisionSession:
                 image=image,
             )
             self._stats["cached"] += 1
-            return result
+            return self._sanitize_result(result)
 
         if self._stats["images"] >= self._stats["limit"]:
             self._stats["skipped"] += 1
@@ -685,7 +757,7 @@ class VisionSession:
             self._stats["failed"] += 1
         elif result["status"] == "skipped":
             self._stats["skipped"] += 1
-        return result
+        return self._sanitize_result(result)
 
     def close(self) -> None:
         """Close the internally created client; injected clients stay open."""

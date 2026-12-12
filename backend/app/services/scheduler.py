@@ -30,7 +30,11 @@ from app.portfolio.service import latest_price_details, mark_and_close
 from app.reports.engine import dispatch_report, generate_report
 from app.reports.snapshots import snapshot_equity
 from app.services.audit import record_audit
-from app.vision.service import VisionSession
+from app.vision.service import (
+    VisionSession,
+    vision_audit_event,
+    vision_gate_required,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,50 +87,18 @@ def _vision_summary(vision) -> dict:
 
 def _vision_requires_gate(vision) -> bool:
     """Only a configured vision that can actually send images gates buys."""
-    stats = getattr(vision, "stats", None) or {}
-    if not stats.get("configured"):
-        return False
-    if not getattr(vision, "supports_images", True):
-        return False
-    return bool(getattr(vision, "gate_required", False))
-
-
-def _short_text(value: object, limit: int = 200) -> str | None:
-    if isinstance(value, str) and value:
-        return value[:limit]
-    return None
+    return vision_gate_required(vision)
 
 
 def _record_vision_audit(
-    db: Session, actor: str, symbol: str, result: dict | None
+    db: Session, actor: str, vision, symbol: str, result: dict | None
 ) -> None:
     """Add one per-symbol observation audit; skips are not audited per symbol."""
-    if not isinstance(result, dict):
+    event = vision_audit_event(vision, result, symbol=symbol)
+    if event is None:
         return
-    status = result.get("status")
-    if status in ("ok", "cached"):
-        record_audit(
-            db,
-            actor=actor,
-            action="vision.observed",
-            detail={
-                "symbol": symbol,
-                "status": status,
-                "model": _short_text(result.get("model"), 100),
-                "image_hash": _short_text(result.get("image_hash"), 100),
-                "as_of": _short_text(result.get("as_of"), 40),
-            },
-        )
-    elif status == "failed":
-        record_audit(
-            db,
-            actor=actor,
-            action="vision.failed",
-            detail={
-                "symbol": symbol,
-                "reason": _short_text(result.get("reason")) or "vision error",
-            },
-        )
+    action, detail = event
+    record_audit(db, actor=actor, action=action, detail=detail)
 
 
 def _sync_watchlist_safe(db: Session) -> list:
@@ -209,12 +181,17 @@ def _analyze_symbols(
     vision_active = vision is not None and bool(
         vision.stats.get("configured")
     )
+    vision_required = (
+        _vision_requires_gate(vision) if vision_active else False
+    )
     observed: dict[str, dict] = {}
 
     def observe(db_, symbol_):
         result = vision.observe(db_, symbol_)
         if isinstance(result, dict):
-            observed[symbol_] = result
+            # run_analysis calls back with the normalized symbol; normalize
+            # here too so mixed-case watchlist rows still match.
+            observed[str(symbol_).strip().upper()] = result
         return result
 
     if not vision_active:
@@ -234,9 +211,7 @@ def _analyze_symbols(
                 symbol,
                 llm,
                 vision=observe if vision_active else None,
-                vision_required=(
-                    _vision_requires_gate(vision) if vision_active else False
-                ),
+                vision_required=vision_required,
             )
             row = db.get(Thesis, thesis.thesis_id)
             processed = process_thesis(db, row, notifier=notifier)
@@ -262,7 +237,13 @@ def _analyze_symbols(
                 "error": _safe_error(exc),
             }
         record_audit(db, actor=actor, action="cycle.run", detail=detail)
-        _record_vision_audit(db, actor, symbol, observed.get(symbol))
+        _record_vision_audit(
+            db,
+            actor,
+            vision,
+            symbol,
+            observed.get(str(symbol).strip().upper()),
+        )
         results.append(detail)
 
     return {

@@ -433,3 +433,82 @@ def test_cycle_uses_fake_vision_and_respects_cap(
         for row in db_session.query(Thesis).all()
     )
     assert chart_counts == [0, 1, 1]
+
+
+class LeakyCycleVisionClient(CycleFakeVisionClient):
+    """Provider that echoes the API key as the model name."""
+
+    def chat(self, messages: list[dict]) -> LLMResult:
+        return LLMResult(
+            content=json.dumps(VISION_PAYLOAD),
+            model="sk-canary",
+            usage={},
+        )
+
+
+def test_cycle_redacts_provider_model(client, db_session, monkeypatch):
+    seed_symbol(db_session, "AAPL")
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    session = VisionSession(
+        db_session,
+        client=LeakyCycleVisionClient(),
+        settings={**VISION_SETTINGS, "max_images_per_cycle": 1},
+    )
+
+    try:
+        run_daily_cycle(db_session, llm=CycleFakeLLM(), vision=session)
+    finally:
+        session.close()
+
+    observed = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 1
+    detail = json.loads(observed[0].detail_json)
+    assert detail["model"] == "***"
+    assert "sk-canary" not in observed[0].detail_json
+    thesis = db_session.query(Thesis).one()
+    assert "sk-canary" not in thesis.evidence_json
+    chart = [
+        item
+        for item in json.loads(thesis.evidence_json)
+        if item["kind"] == "chart_vision"
+    ]
+    assert chart and chart[0]["model"] == "***"
+
+
+def test_cycle_matches_mixed_case_watchlist_symbol(
+    client, db_session, monkeypatch
+):
+    seed_symbol(db_session, "AAPL")
+    db_session.add(WatchlistItem(symbol="aapl"))
+    db_session.commit()
+    monkeypatch.setattr(
+        "app.services.scheduler.sync_watchlist", lambda db: []
+    )
+    fake = CycleFakeVisionClient()
+    session = VisionSession(
+        db_session,
+        client=fake,
+        settings={**VISION_SETTINGS, "max_images_per_cycle": 5},
+    )
+
+    try:
+        run_daily_cycle(db_session, llm=CycleFakeLLM(), vision=session)
+    finally:
+        session.close()
+
+    # run_analysis normalizes both rows to AAPL; the audit lookup must too.
+    observed = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 2
+    assert all(
+        json.loads(row.detail_json)["symbol"] == "AAPL" for row in observed
+    )

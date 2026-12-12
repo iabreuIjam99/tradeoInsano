@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -23,7 +24,13 @@ from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.user import User
 from app.services.audit import record_audit
-from app.vision.service import VisionSession
+from app.vision.service import (
+    VisionSession,
+    vision_audit_event,
+    vision_gate_required,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/analysis",
@@ -73,13 +80,16 @@ def get_vision_session(
 
 def _vision_gate_required(session: VisionSession) -> bool:
     """Never gate a buy on vision when the model cannot accept images."""
-    if not session.supports_images:
-        return False
-    return session.gate_required
+    return vision_gate_required(session)
 
 
 def _record_vision_audit(
-    db: Session, actor: str, configured: bool, result: dict | None
+    db: Session,
+    actor: str,
+    session: VisionSession,
+    configured: bool,
+    symbol: str,
+    result: dict | None,
 ) -> None:
     """Audit the manual run's vision attempt; never persists provider data."""
     if not configured:
@@ -90,48 +100,11 @@ def _record_vision_audit(
             detail={"reason": "not_configured"},
         )
         return
-    if not isinstance(result, dict):
+    event = vision_audit_event(session, result, symbol=symbol)
+    if event is None:
         return
-    status = result.get("status")
-    if status in ("ok", "cached"):
-        record_audit(
-            db,
-            actor=actor,
-            action="vision.observed",
-            detail={
-                "symbol": result.get("symbol"),
-                "status": status,
-                "model": (
-                    str(result.get("model"))[:100]
-                    if result.get("model")
-                    else None
-                ),
-                "image_hash": (
-                    str(result.get("image_hash"))[:100]
-                    if result.get("image_hash")
-                    else None
-                ),
-                "as_of": (
-                    str(result.get("as_of"))[:40]
-                    if result.get("as_of")
-                    else None
-                ),
-            },
-        )
-    elif status == "failed":
-        record_audit(
-            db,
-            actor=actor,
-            action="vision.failed",
-            detail={
-                "symbol": result.get("symbol"),
-                "reason": (
-                    str(result.get("reason"))[:200]
-                    if result.get("reason")
-                    else "vision error"
-                ),
-            },
-        )
+    action, detail = event
+    record_audit(db, actor=actor, action=action, detail=detail)
 
 
 def _json_obj(raw: str | None) -> dict:
@@ -308,75 +281,90 @@ def run_analysis_endpoint(
         return result
 
     try:
-        # ``get_llm`` owns the client lifecycle (yield dependency + finally).
-        result = run_analysis(
-            db,
-            symbol,
-            llm,
-            backtest_run_id=body.backtest_run_id,
-            vision=observe if vision_configured else None,
-            vision_required=(
-                _vision_gate_required(vision_session)
-                if vision_configured
-                else False
-            ),
+        try:
+            # ``get_llm`` owns the client lifecycle (yield + finally).
+            result = run_analysis(
+                db,
+                symbol,
+                llm,
+                backtest_run_id=body.backtest_run_id,
+                vision=observe if vision_configured else None,
+                vision_required=(
+                    _vision_gate_required(vision_session)
+                    if vision_configured
+                    else False
+                ),
+            )
+        except LLMNotConfigured as exc:
+            raise HTTPException(
+                status_code=422, detail="LLM not configured"
+            ) from exc
+        except ContextError as exc:
+            raise HTTPException(
+                status_code=404, detail=str(exc)
+            ) from exc
+        except (AnalysisError, LLMError) as exc:
+            raise HTTPException(
+                status_code=502, detail="Analysis failed"
+            ) from exc
+
+        row = db.get(Thesis, result.thesis_id)
+        if row is None:
+            raise HTTPException(status_code=502, detail="Analysis failed")
+        processed = process_thesis(db, row, notifier=notifier)
+        signal = processed["signal"]
+        position = processed["position"]
+        notifications = processed["notifications"]
+
+        detail = _detail(row)
+        detail["signal"] = (
+            _signal_payload(signal) if signal is not None else None
         )
-    except LLMNotConfigured as exc:
-        raise HTTPException(
-            status_code=422, detail="LLM not configured"
-        ) from exc
-    except ContextError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (AnalysisError, LLMError) as exc:
-        raise HTTPException(
-            status_code=502, detail="Analysis failed"
-        ) from exc
-
-    row = db.get(Thesis, result.thesis_id)
-    if row is None:
-        raise HTTPException(status_code=502, detail="Analysis failed")
-    processed = process_thesis(db, row, notifier=notifier)
-    signal = processed["signal"]
-    position = processed["position"]
-    notifications = processed["notifications"]
-
-    detail = _detail(row)
-    detail["signal"] = (
-        _signal_payload(signal) if signal is not None else None
-    )
-    detail["position"] = (
-        _position_payload(position) if position is not None else None
-    )
-    detail["notifications"] = [
-        _notification_payload(item) for item in notifications
-    ]
-    record_audit(
-        db,
-        actor=h.username,
-        action="analysis.run",
-        detail={
-            "thesis_id": row.id,
-            "symbol": row.symbol,
-            "action": row.action,
-            "gate_status": row.gate_status,
-            "signal_id": signal.id if signal is not None else None,
-        },
-    )
-    _record_vision_audit(
-        db, h.username, vision_configured, observed.get("result")
-    )
-    if signal is not None:
+        detail["position"] = (
+            _position_payload(position) if position is not None else None
+        )
+        detail["notifications"] = [
+            _notification_payload(item) for item in notifications
+        ]
         record_audit(
             db,
             actor=h.username,
-            action="signal.created",
+            action="analysis.run",
             detail={
-                "signal_id": signal.id,
                 "thesis_id": row.id,
-                "symbol": signal.symbol,
+                "symbol": row.symbol,
+                "action": row.action,
+                "gate_status": row.gate_status,
+                "signal_id": signal.id if signal is not None else None,
             },
         )
-    return detail
+        if signal is not None:
+            record_audit(
+                db,
+                actor=h.username,
+                action="signal.created",
+                detail={
+                    "signal_id": signal.id,
+                    "thesis_id": row.id,
+                    "symbol": signal.symbol,
+                },
+            )
+        return detail
+    finally:
+        # The observation already happened even if synthesis/processing failed:
+        # never lose the audit event. Auditing must not mask the response.
+        try:
+            _record_vision_audit(
+                db,
+                h.username,
+                vision_session,
+                vision_configured,
+                symbol,
+                observed.get("result"),
+            )
+        except Exception:  # noqa: BLE001 - audit must not mask the outcome
+            db.rollback()
+            logger.warning("Could not record vision audit", exc_info=True)
 
 
 @router.get("/theses")
