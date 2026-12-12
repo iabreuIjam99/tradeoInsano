@@ -29,7 +29,7 @@ _VISION_SYSTEM = (
     "Eres un analista técnico. Observas el gráfico adjunto y devuelves SOLO "
     "un objeto JSON con \"summary\" (texto breve), \"observations\" (lista "
     "de strings), \"risks\" (lista de strings) y \"confidence\" (0..1). "
-    "No inventes datos que no estén en la imagen."
+    "No inventes datos que no estén en la imagen. Responde en español."
 )
 
 
@@ -512,7 +512,9 @@ def observe_chart(
     ]
 
     try:
-        result = client.chat(messages)
+        # Vision models can spend tokens on reasoning before the JSON answer;
+        # 800 (the text default) truncates reasoning models mid-JSON.
+        result = client.chat(messages, max_tokens=3000)
     except LLMError as exc:
         return {
             "status": "failed",

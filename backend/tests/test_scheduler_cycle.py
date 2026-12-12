@@ -122,7 +122,13 @@ class CycleFakeLLM:
         self.counts: dict[str, int] = {}
         self.calls: list[list[dict]] = []
 
-    def chat(self, messages: list[dict]) -> LLMResult:
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        max_tokens: int = 800,
+        temperature: float = 0.2,
+    ) -> LLMResult:
         self.calls.append(messages)
         symbol = _symbol(messages)
         count = self.counts.get(symbol, 0)
@@ -175,7 +181,13 @@ class CycleFakeVisionClient:
         self.calls = 0
         self.closed = False
 
-    def chat(self, messages: list[dict]) -> LLMResult:
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        max_tokens: int = 800,
+        temperature: float = 0.2,
+    ) -> LLMResult:
         self.calls += 1
         return LLMResult(
             content=json.dumps(VISION_PAYLOAD),
@@ -439,7 +451,13 @@ def test_cycle_uses_fake_vision_and_respects_cap(
 class LeakyCycleVisionClient(CycleFakeVisionClient):
     """Provider that echoes the API key as the model name."""
 
-    def chat(self, messages: list[dict]) -> LLMResult:
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        max_tokens: int = 800,
+        temperature: float = 0.2,
+    ) -> LLMResult:
         return LLMResult(
             content=json.dumps(VISION_PAYLOAD),
             model="sk-canary",
