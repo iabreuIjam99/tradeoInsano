@@ -8,7 +8,8 @@
 export function isSafeHttpUrl(value: string | null | undefined): boolean {
   if (typeof value !== "string") return false;
   const candidate = value.trim();
-  if (!candidate) return false;
+  // Match the backend allowlist: no whitespace anywhere (including paths).
+  if (!candidate || /\s/.test(candidate)) return false;
 
   let url: URL;
   try {
@@ -20,6 +21,7 @@ export function isSafeHttpUrl(value: string | null | undefined): boolean {
 
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
   if (!url.hostname) return false;
-  if (url.username || url.password) return false;
+  // Reject credentials, including the empty-userinfo form `http://@host`.
+  if (url.username !== "" || url.password !== "") return false;
   return true;
 }

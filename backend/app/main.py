@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 import app.models  # noqa: F401  (register every table before create_all)
 from app.core.config import settings
@@ -18,6 +19,27 @@ logger = logging.getLogger(__name__)
 async def _llm_not_configured_handler(request, exc):
     return JSONResponse(
         status_code=422, content={"detail": "LLM not configured"}
+    )
+
+
+async def _db_unavailable_handler(request, exc):
+    """Report a degraded API when the database connection fails.
+
+    The body matches the dashboard degraded contract and never includes the
+    failing SQL statement, parameters or the DSN.
+    """
+    logger.error(
+        "Database unavailable while handling %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=503,
+        content={
+            "api": "degraded",
+            "db": "error",
+            "detail": "La base de datos no respondió.",
+        },
     )
 
 
@@ -57,6 +79,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(
         LLMNotConfigured, _llm_not_configured_handler
     )
+    app.add_exception_handler(DBAPIError, _db_unavailable_handler)
 
     from app.api import alerts as alerts_router
     from app.api import analysis, audit, auth, dashboard, health

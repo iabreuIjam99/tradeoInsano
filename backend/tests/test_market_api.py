@@ -202,7 +202,9 @@ def test_sync_with_fake_provider(client):
         "/relative/path",
         "relative/path",
         "http://user:pass@example.com/path",
+        "http://@example.com/path",
         "http://example.com:not-a-port/path",
+        "https://example.com/a b",
         "   ",
     ],
 )
@@ -253,3 +255,5 @@ def test_safe_http_url_strips_and_validates():
     assert safe_http_url("HTTP://example.com") == "HTTP://example.com"
     assert safe_http_url(None) is None
     assert safe_http_url("") is None
+    assert safe_http_url("http://@example.com") is None
+    assert safe_http_url("https://example.com/a b") is None

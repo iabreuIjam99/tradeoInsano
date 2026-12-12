@@ -2,10 +2,9 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
-from app.core.db import get_db
 from app.services.scheduler import build_scheduler, cycle_lock
 from app.services.secrets_store import SecretsStore
 
@@ -35,32 +34,26 @@ def test_dashboard_summary(client):
     }
 
 
-class _BrokenSession:
-    """Session stub whose every query fails like an unreachable database."""
+def test_dashboard_db_outage_returns_degraded_503(client, monkeypatch):
+    auth = _auth(client)
 
-    def execute(self, *args, **kwargs):
-        raise SQLAlchemyError("database is down")
+    def boom(self, *args, **kwargs):
+        raise OperationalError(
+            "SELECT user", {}, RuntimeError("connection refused")
+        )
 
-    def close(self) -> None:
-        pass
+    # A real outage fails inside get_current_user (db.query(User)) before the
+    # handler runs; the app-level DBAPIError handler must turn it into a 503.
+    monkeypatch.setattr(Session, "query", boom)
 
-
-def test_dashboard_db_failure_is_503(client):
-    client.app.dependency_overrides[get_db] = lambda: _BrokenSession()
-    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        username="owner"
-    )
-    try:
-        response = client.get("/api/dashboard/summary")
-    finally:
-        client.app.dependency_overrides.clear()
+    response = client.get("/api/dashboard/summary", headers=auth)
 
     assert response.status_code == 503
-    body = response.json()
-    assert body["api"] == "degraded"
-    assert body["db"] == "error"
-    assert isinstance(body["detail"], str)
-    assert body["detail"]
+    assert response.json() == {
+        "api": "degraded",
+        "db": "error",
+        "detail": "La base de datos no respondió.",
+    }
 
 
 def test_run_now(client):
