@@ -1,0 +1,5 @@
+capitulos/** text eol=lf
+assets/** -text
+*.typ text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
