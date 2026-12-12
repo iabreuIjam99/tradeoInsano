@@ -649,6 +649,88 @@ def test_vision_session_respects_image_cap(db_session):
     }
 
 
+def test_vision_session_cap_counts_failed_attempts(db_session):
+    for symbol, base, days in (
+        ("AAA", 100.0, 60),
+        ("BBB", 200.0, 55),
+        ("CCC", 300.0, 50),
+    ):
+        seed_bars(db_session, symbol, days=days, start_price=base)
+    fake = FakeVisionClient(
+        [
+            LLMError("LLM timeout"),
+            LLMError("LLM timeout"),
+            LLMError("LLM timeout"),
+        ]
+    )
+    settings = {**SETTINGS, "max_images_per_cycle": 2}
+
+    session = VisionSession(db_session, client=fake, settings=settings)
+    results = [session.observe(db_session, s) for s in ("AAA", "BBB", "CCC")]
+    stats = session.stats
+    session.close()
+
+    assert [item["status"] for item in results] == [
+        "failed",
+        "failed",
+        "skipped",
+    ]
+    assert results[2]["reason"] == "cycle_limit"
+    assert fake.calls == 2
+    assert stats["images"] == 2
+    assert stats["failed"] == 2
+    assert stats["skipped"] == 1
+
+
+def test_vision_session_builds_client_from_settings_override(
+    db_session, monkeypatch
+):
+    seed_bars(db_session, "AAPL")
+    built: list = []
+
+    class SettingsClient:
+        def __init__(
+            self,
+            base_url: str,
+            api_key: str,
+            model: str,
+            timeout: float = 60.0,
+        ) -> None:
+            self.base_url = base_url
+            self.api_key = api_key
+            self.model = model
+            self.timeout = timeout
+            self.calls = 0
+            self.closed = False
+            built.append(self)
+
+        def chat(self, messages, *, max_tokens=800, temperature=0.2):
+            self.calls += 1
+            return LLMResult(
+                content=json.dumps(VISION_PAYLOAD),
+                model="settings-vision",
+                usage={},
+            )
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(
+        "app.vision.service.LLMClient", SettingsClient
+    )
+
+    session = VisionSession(db_session, settings=SETTINGS)
+    result = session.observe(db_session, "AAPL")
+    session.close()
+
+    assert session.stats["configured"] is True
+    assert result["status"] == "ok"
+    assert result["model"] == "settings-vision"
+    assert built and built[0].model == "vision-x"
+    assert built[0].base_url == SETTINGS["base_url"]
+    assert built[0].closed is True
+
+
 def test_vision_session_cache_does_not_consume_cap(db_session):
     seed_bars(db_session, "AAPL")
     fake = FakeVisionClient()

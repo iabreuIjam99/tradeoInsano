@@ -134,20 +134,24 @@ def _merge_settings(db: Session, override: dict | None) -> dict:
     return merged
 
 
-def vision_client_from_settings(db: Session) -> LLMClient | None:
-    """Build the vision client from ``vision.*`` settings, or return None."""
-    settings = get_vision_settings(db)
-    if not settings["configured"]:
+def _client_from_settings_dict(settings: dict) -> LLMClient | None:
+    """Build a client from an already merged settings dict."""
+    if not settings.get("configured"):
         return None
-    base_url = settings["base_url"] or ""
+    base_url = settings.get("base_url") or ""
     if not _valid_base_url(base_url):
         return None
     return LLMClient(
         base_url=base_url,
-        api_key=settings["api_key"] or "",
-        model=settings["model"] or "",
-        timeout=float(settings["timeout_seconds"]),
+        api_key=settings.get("api_key") or "",
+        model=settings.get("model") or "",
+        timeout=float(settings.get("timeout_seconds") or 60),
     )
+
+
+def vision_client_from_settings(db: Session) -> LLMClient | None:
+    """Build the vision client from ``vision.*`` settings, or return None."""
+    return _client_from_settings_dict(get_vision_settings(db))
 
 
 # ---------------------------------------------------------------------------
@@ -586,12 +590,11 @@ class VisionSession:
         self._client = client
         self._owns_client = False
         if self._client is None:
-            self._client = vision_client_from_settings(db)
+            # Honor the merged settings override, not only the DB values.
+            self._client = _client_from_settings_dict(self._settings)
             self._owns_client = self._client is not None
         self._stats = {
-            "configured": bool(
-                self._settings["configured"] or self._client is not None
-            ),
+            "configured": self._client is not None,
             "images": 0,
             "cached": 0,
             "skipped": 0,
@@ -661,6 +664,8 @@ class VisionSession:
                 "symbol": normalized,
             }
 
+        # Count the attempt before the call: a timeout still sent the image.
+        self._stats["images"] += 1
         result = observe_chart(
             db,
             normalized,
@@ -668,9 +673,7 @@ class VisionSession:
             settings=self._settings,
             image=image,
         )
-        if result["status"] == "ok":
-            self._stats["images"] += 1
-        elif result["status"] == "failed":
+        if result["status"] == "failed":
             self._stats["failed"] += 1
         elif result["status"] == "skipped":
             self._stats["skipped"] += 1
