@@ -8,6 +8,7 @@ from app.models.instrument import Instrument
 from app.models.news import NewsItem
 from app.models.notification import Notification
 from app.models.paper import PaperAccount, PaperPosition
+from app.models.real import RealPosition
 from app.models.report import Report
 from app.models.signal import Signal
 from app.models.thesis import Thesis
@@ -26,6 +27,7 @@ __all__ = [
     "Notification",
     "PaperAccount",
     "PaperPosition",
+    "RealPosition",
     "Report",
     "Signal",
     "Thesis",
