@@ -55,8 +55,26 @@ la contraseña; no hay usuario por defecto.
    contraseña para iniciar sesión.
 4. Configura LLM y Telegram en la sección **Configuración**.
 
-El token de sesión se guarda en el `localStorage` del navegador
-(`tradeo_token`). No hay registro público ni recuperación de contraseña.
+La sesión usa un JWT que el navegador guarda en `localStorage` bajo la clave
+`tradeo_token`. No hay registro público ni recuperación de contraseña.
+
+## Seguridad de la sesión
+
+- El JWT viaja como `Authorization: Bearer <token>` en cada llamada a la API.
+- **No hay cookies httpOnly en v1**: el token es accesible desde JavaScript, así
+  que un XSS podría robarlo. Para reducirlo, el frontend envía una
+  `Content-Security-Policy` estricta (definida en `frontend/next.config.ts`) que
+  limita scripts, estilos, imágenes, fuentes y conexiones al propio panel y a la
+  API local (`http://127.0.0.1:8000` / `http://localhost:8000`). `unsafe-eval`
+  solo se incluye en desarrollo.
+- Cabeceras adicionales del panel: `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer` y `X-Frame-Options: DENY` (además de
+  `frame-ancestors 'none'` en la CSP).
+- **Cerrar sesión**: el botón “Cerrar sesión” está al pie del sidebar en desktop
+  y al pie del menú lateral en móvil. Borra el token de `localStorage` y
+  redirige a `/login`; no llama a la API. Como el JWT no tiene estado, no hay
+  revocación en el servidor: el token sigue siendo válido hasta expirar, pero
+  deja de estar en el cliente.
 
 ## Datos y secretos
 
@@ -108,8 +126,8 @@ datos.
 
 - El **reset** de la cartera borra posiciones, snapshots de equity y reportes
   (las señales y alertas se conservan). No hay deshacer.
-- Deuda diferida a F6/QA: tests E2E de frontend, CSP, logout con revocación y
-  allowlist de URLs.
+- Deuda tras F6: tests E2E de frontend y revocación de tokens en el servidor.
+  La CSP, el logout local y la allowlist de URLs ya están implementados.
 
 ## Dependencias
 

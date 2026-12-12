@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { getToken } from "@/lib/auth";
 import { NAV_ITEMS, Sidebar } from "@/components/sidebar";
+import { LogoutButton } from "@/components/logout-button";
 import { Menu, X } from "lucide-react";
 
 export default function AppLayout({
@@ -123,6 +124,10 @@ export default function AppLayout({
                 );
               })}
             </nav>
+            {/* Keep logout reachable on mobile, below the navigation. */}
+            <div className="shrink-0 border-t border-tradeo-border p-3">
+              <LogoutButton compact />
+            </div>
           </aside>
         </div>
       )}

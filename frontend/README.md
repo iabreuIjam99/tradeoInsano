@@ -1,6 +1,6 @@
 # TradeoInsano — Frontend
 
-Guía de inversión autónoma (Fase 0). Interfaz web con tema oscuro, acento violeta y sidebar fija tipo panel de operaciones de ARTEX. Copy en español.
+Guía de inversión autónoma. Interfaz web con tema oscuro, acento violeta y sidebar fija tipo panel de operaciones de ARTEX. Copy en español.
 
 ## Stack
 
@@ -22,7 +22,7 @@ frontend/
       dashboard/page.tsx  # Health, settings LLM/Telegram, placeholders
       settings/page.tsx   # LLM y Telegram (PUT + test de conexión)
   components/
-    button.tsx, card.tsx, field.tsx, sidebar.tsx
+    button.tsx, card.tsx, field.tsx, sidebar.tsx, logout-button.tsx
   lib/
     auth.ts               # getToken/setToken/clearToken (clave: tradeo_token)
     api.ts                # api<T>(path, init) con Bearer, manejo 401/422/red
@@ -57,7 +57,17 @@ npm run lint         # ESLint (debe estar limpio)
 
 ## Notas de implementación
 
-- Autenticación: token guardado en `localStorage` bajo la clave `tradeo_token`.
+- Autenticación: el JWT se guarda en `localStorage` bajo la clave `tradeo_token`
+  y se envía como `Authorization: Bearer <token>`. No hay cookies httpOnly en
+  v1: un XSS podría leer el token, y la CSP es la mitigación principal.
+- Cerrar sesión: `components/logout-button.tsx` está al pie del sidebar
+  (desktop) y del drawer móvil. Llama a `clearToken()` y hace
+  `router.replace("/login")` sin tocar la API. El JWT es sin estado, así que no
+  hay revocación en el servidor.
+- Seguridad: `next.config.ts` añade `Content-Security-Policy` (con
+  `unsafe-eval` solo en desarrollo), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer` y `X-Frame-Options: DENY`. `connect-src`
+  permite el propio panel y la API local.
 - `api()` añade `Authorization: Bearer <token>` y `Content-Type: application/json`. En 401 limpia el token y redirige a `/login` (salvo en llamadas de auth con `redirectOn401: false`).
 - Los errores 422 de FastAPI se mapean a texto legible en español; fallos de red lanzan `ApiError(0, "No se pudo conectar con la API")`.
 - En settings, los campos secretos solo se envían al backend si el usuario escribe un valor nuevo (vacío = conservar el actual).

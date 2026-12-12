@@ -13,6 +13,7 @@ import {
   FileText,
   FlaskConical,
 } from "lucide-react";
+import { LogoutButton } from "@/components/logout-button";
 
 type NavItem = {
   key: string;
@@ -87,6 +88,9 @@ export function Sidebar() {
           );
         })}
       </nav>
+      <div className="mt-auto shrink-0 border-t border-tradeo-border p-3">
+        <LogoutButton />
+      </div>
     </aside>
   );
 }
