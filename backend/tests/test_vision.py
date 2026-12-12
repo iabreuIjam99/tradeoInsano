@@ -14,7 +14,9 @@ from app.analysis.gate import evaluate_thesis
 from app.analysis.pipeline import run_analysis
 from app.analytics.charts import render_chart_png
 from app.analytics.indicators import compute_indicators
+from app.api.analysis import get_llm, get_vision_session
 from app.llm.client import LLMError, LLMResult
+from app.models.audit import AuditEvent
 from app.models.bar import Bar
 from app.models.chart_observation import ChartObservation
 from app.models.instrument import Instrument
@@ -1253,3 +1255,103 @@ def test_analysis_vision_callable_errors_do_not_abort(
     assert not any(
         item["kind"] == "chart_vision" for item in result.evidence
     )
+
+
+# ---------------------------------------------------------------------------
+# Manual analysis endpoint vision wiring
+# ---------------------------------------------------------------------------
+
+
+class FakeVisionSession:
+    """Minimal VisionSession-like object for the analysis endpoint."""
+
+    def __init__(
+        self, result: dict | None = None, *, configured: bool = True
+    ) -> None:
+        self.result = result or vision_ok()
+        self.configured = configured
+        self.calls = 0
+        self.closed = False
+
+    @property
+    def stats(self) -> dict:
+        return {
+            "configured": self.configured,
+            "images": 1 if self.configured else 0,
+            "cached": 0,
+            "skipped": 0,
+            "failed": 0,
+            "limit": 1,
+        }
+
+    @property
+    def gate_required(self) -> bool:
+        return False
+
+    @property
+    def supports_images(self) -> bool:
+        return True
+
+    def observe(self, db, symbol: str) -> dict:
+        self.calls += 1
+        return {**self.result, "symbol": symbol}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_analysis_endpoint_uses_fake_vision(client, db):
+    headers = _auth(client)
+    seed_pipeline_market(db)
+    fake_llm = FakePipelineLLM()
+    client.app.dependency_overrides[get_llm] = lambda: fake_llm
+    session = FakeVisionSession(vision_ok())
+    client.app.dependency_overrides[get_vision_session] = lambda: session
+
+    response = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert response.status_code == 200
+    evidence = response.json()["evidence"]
+    chart = [item for item in evidence if item["kind"] == "chart_vision"]
+    assert len(chart) == 1
+    assert chart[0]["model"] == "fake-vision"
+    assert chart[0]["image_hash"] == "a" * 64
+    assert session.calls == 1
+
+    observed = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.observed")
+        .all()
+    )
+    assert len(observed) == 1
+    detail = json.loads(observed[0].detail_json)
+    assert detail["symbol"] == "AAPL"
+    assert detail["status"] == "ok"
+    assert detail["model"] == "fake-vision"
+
+
+def test_analysis_endpoint_works_without_vision(client, db):
+    headers = _auth(client)
+    seed_pipeline_market(db)
+    fake_llm = FakePipelineLLM()
+    client.app.dependency_overrides[get_llm] = lambda: fake_llm
+
+    response = client.post(
+        "/api/analysis/run", headers=headers, json={"symbol": "AAPL"}
+    )
+
+    assert response.status_code == 200
+    assert not any(
+        item["kind"] == "chart_vision"
+        for item in response.json()["evidence"]
+    )
+    skipped = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.action == "vision.skipped")
+        .all()
+    )
+    assert len(skipped) == 1
+    assert json.loads(skipped[0].detail_json)["reason"] == "not_configured"
+

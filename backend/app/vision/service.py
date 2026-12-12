@@ -606,6 +606,14 @@ class VisionSession:
     def stats(self) -> dict:
         return dict(self._stats)
 
+    @property
+    def supports_images(self) -> bool:
+        return bool(self._settings["supports_images"])
+
+    @property
+    def gate_required(self) -> bool:
+        return bool(self._settings["gate_required"])
+
     def observe(self, db: Session, symbol: str) -> dict:
         """Observe one symbol; cap real provider calls, not cache hits."""
         db = db if db is not None else self.db

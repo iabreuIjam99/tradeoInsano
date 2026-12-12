@@ -30,6 +30,7 @@ from app.portfolio.service import latest_price_details, mark_and_close
 from app.reports.engine import dispatch_report, generate_report
 from app.reports.snapshots import snapshot_equity
 from app.services.audit import record_audit
+from app.vision.service import VisionSession
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,85 @@ def _safe_error(exc: Exception) -> str:
     if isinstance(exc, (LLMError, AnalysisError, ContextError)):
         return str(exc) or type(exc).__name__
     return "unexpected error"
+
+
+def _zero_vision_summary(reason: str | None = None) -> dict:
+    return {
+        "configured": False,
+        "images": 0,
+        "cached": 0,
+        "skipped": 0,
+        "failed": 0,
+        "reason": reason,
+    }
+
+
+def _vision_summary(vision) -> dict:
+    """Summarize a VisionSession; an absent config counts as one skip."""
+    if vision is None:
+        return _zero_vision_summary("not_configured")
+    stats = vision.stats
+    configured = bool(stats.get("configured"))
+    skipped = int(stats.get("skipped", 0))
+    if not configured:
+        # Exactly one cycle-level skip is recorded when vision is absent.
+        skipped = max(skipped, 1)
+    return {
+        "configured": configured,
+        "images": int(stats.get("images", 0)),
+        "cached": int(stats.get("cached", 0)),
+        "skipped": skipped,
+        "failed": int(stats.get("failed", 0)),
+        "reason": None if configured else "not_configured",
+    }
+
+
+def _vision_requires_gate(vision) -> bool:
+    """Only a configured vision that can actually send images gates buys."""
+    stats = getattr(vision, "stats", None) or {}
+    if not stats.get("configured"):
+        return False
+    if not getattr(vision, "supports_images", True):
+        return False
+    return bool(getattr(vision, "gate_required", False))
+
+
+def _short_text(value: object, limit: int = 200) -> str | None:
+    if isinstance(value, str) and value:
+        return value[:limit]
+    return None
+
+
+def _record_vision_audit(
+    db: Session, actor: str, symbol: str, result: dict | None
+) -> None:
+    """Add one per-symbol observation audit; skips are not audited per symbol."""
+    if not isinstance(result, dict):
+        return
+    status = result.get("status")
+    if status in ("ok", "cached"):
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.observed",
+            detail={
+                "symbol": symbol,
+                "status": status,
+                "model": _short_text(result.get("model"), 100),
+                "image_hash": _short_text(result.get("image_hash"), 100),
+                "as_of": _short_text(result.get("as_of"), 40),
+            },
+        )
+    elif status == "failed":
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.failed",
+            detail={
+                "symbol": symbol,
+                "reason": _short_text(result.get("reason")) or "vision error",
+            },
+        )
 
 
 def _sync_watchlist_safe(db: Session) -> list:
@@ -122,13 +202,42 @@ def _analyze_symbols(
     sync_results: list,
     notifier,
     price_errors: list[str] | None = None,
+    vision=None,
 ) -> dict:
     symbols = _analysis_symbols(db)
+
+    vision_active = vision is not None and bool(
+        vision.stats.get("configured")
+    )
+    observed: dict[str, dict] = {}
+
+    def observe(db_, symbol_):
+        result = vision.observe(db_, symbol_)
+        if isinstance(result, dict):
+            observed[symbol_] = result
+        return result
+
+    if not vision_active:
+        # One cycle-level event, not one per symbol, when vision is absent.
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.skipped",
+            detail={"reason": "not_configured"},
+        )
 
     results: list[dict] = []
     for symbol in symbols:
         try:
-            thesis = run_analysis(db, symbol, llm)
+            thesis = run_analysis(
+                db,
+                symbol,
+                llm,
+                vision=observe if vision_active else None,
+                vision_required=(
+                    _vision_requires_gate(vision) if vision_active else False
+                ),
+            )
             row = db.get(Thesis, thesis.thesis_id)
             processed = process_thesis(db, row, notifier=notifier)
             signal = processed["signal"]
@@ -153,6 +262,7 @@ def _analyze_symbols(
                 "error": _safe_error(exc),
             }
         record_audit(db, actor=actor, action="cycle.run", detail=detail)
+        _record_vision_audit(db, actor, symbol, observed.get(symbol))
         results.append(detail)
 
     return {
@@ -163,6 +273,7 @@ def _analyze_symbols(
         "analyzed": sum(1 for item in results if item["thesis_id"] is not None),
         "errors": sum(1 for item in results if item["error"] is not None),
         "price_errors": price_errors or [],
+        "vision": _vision_summary(vision),
         "sync_errors": [
             {"symbol": item.symbol, "error": item.error}
             for item in sync_results
@@ -214,14 +325,51 @@ def _generate_cycle_reports(db: Session, actor: str, notifier) -> None:
         )
 
 
+def _run_symbols(
+    db: Session,
+    llm,
+    *,
+    actor: str,
+    trigger: str,
+    ran_at: str,
+    sync_results: list,
+    notifier,
+    price_errors,
+    vision,
+) -> dict:
+    """Build (or reuse) one vision session per cycle and close it if owned."""
+    owns_vision = vision is None
+    session = vision if vision is not None else VisionSession(db)
+    try:
+        return _analyze_symbols(
+            db,
+            llm,
+            actor=actor,
+            trigger=trigger,
+            ran_at=ran_at,
+            sync_results=sync_results,
+            notifier=notifier,
+            price_errors=price_errors,
+            vision=session,
+        )
+    finally:
+        if owns_vision:
+            session.close()
+
+
 def run_daily_cycle(
     db: Session,
     actor: str = "scheduler",
     trigger: str = "scheduled",
     llm=None,
     notifier=_UNSET,
+    vision=None,
 ) -> dict:
-    """Mark paper positions, sync, analyze and process up to five symbols."""
+    """Mark paper positions, sync, analyze and process up to five symbols.
+
+    ``vision`` may be an injected VisionSession-like object (tests); when it
+    is omitted the cycle builds and owns one for the whole run.
+    """
     ran_at = datetime.now(UTC).isoformat()
     sync_results = _sync_watchlist_safe(db)
     _closed, price_errors = _mark_positions(db)
@@ -255,6 +403,7 @@ def run_daily_cycle(
                 "analyzed": 0,
                 "errors": 0,
                 "price_errors": price_errors,
+                "vision": _zero_vision_summary(),
             }
         elif llm is None:
             try:
@@ -275,10 +424,11 @@ def run_daily_cycle(
                     "analyzed": 0,
                     "errors": 0,
                     "price_errors": price_errors,
+                    "vision": _zero_vision_summary(),
                 }
             else:
                 with client as active:
-                    summary = _analyze_symbols(
+                    summary = _run_symbols(
                         db,
                         active,
                         actor=actor,
@@ -287,9 +437,10 @@ def run_daily_cycle(
                         sync_results=sync_results,
                         notifier=notifier,
                         price_errors=price_errors,
+                        vision=vision,
                     )
         else:
-            summary = _analyze_symbols(
+            summary = _run_symbols(
                 db,
                 llm,
                 actor=actor,
@@ -298,6 +449,7 @@ def run_daily_cycle(
                 sync_results=sync_results,
                 notifier=notifier,
                 price_errors=price_errors,
+                vision=vision,
             )
 
         _generate_cycle_reports(db, actor, notifier)
@@ -305,6 +457,7 @@ def run_daily_cycle(
     finally:
         if owns_notifier and notifier is not None:
             notifier.close()
+
 
 
 def _scheduled_cycle() -> None:

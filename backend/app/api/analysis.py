@@ -23,6 +23,7 @@ from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.models.user import User
 from app.services.audit import record_audit
+from app.vision.service import VisionSession
 
 router = APIRouter(
     prefix="/analysis",
@@ -57,6 +58,80 @@ def get_notifier(db: Session = Depends(get_db)):
     finally:
         if notifier is not None:
             notifier.close()
+
+
+def get_vision_session(
+    db: Session = Depends(get_db),
+) -> Iterator[VisionSession]:
+    """Yield one vision session per request and always close it."""
+    session = VisionSession(db)
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def _vision_gate_required(session: VisionSession) -> bool:
+    """Never gate a buy on vision when the model cannot accept images."""
+    if not session.supports_images:
+        return False
+    return session.gate_required
+
+
+def _record_vision_audit(
+    db: Session, actor: str, configured: bool, result: dict | None
+) -> None:
+    """Audit the manual run's vision attempt; never persists provider data."""
+    if not configured:
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.skipped",
+            detail={"reason": "not_configured"},
+        )
+        return
+    if not isinstance(result, dict):
+        return
+    status = result.get("status")
+    if status in ("ok", "cached"):
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.observed",
+            detail={
+                "symbol": result.get("symbol"),
+                "status": status,
+                "model": (
+                    str(result.get("model"))[:100]
+                    if result.get("model")
+                    else None
+                ),
+                "image_hash": (
+                    str(result.get("image_hash"))[:100]
+                    if result.get("image_hash")
+                    else None
+                ),
+                "as_of": (
+                    str(result.get("as_of"))[:40]
+                    if result.get("as_of")
+                    else None
+                ),
+            },
+        )
+    elif status == "failed":
+        record_audit(
+            db,
+            actor=actor,
+            action="vision.failed",
+            detail={
+                "symbol": result.get("symbol"),
+                "reason": (
+                    str(result.get("reason"))[:200]
+                    if result.get("reason")
+                    else "vision error"
+                ),
+            },
+        )
 
 
 def _json_obj(raw: str | None) -> dict:
@@ -205,6 +280,7 @@ def run_analysis_endpoint(
     db: Session = Depends(get_db),
     llm: LLMClient = Depends(get_llm),
     notifier=Depends(get_notifier),
+    vision_session: VisionSession = Depends(get_vision_session),
 ) -> dict:
     symbol = body.symbol.strip().upper()
     if not symbol:
@@ -222,10 +298,28 @@ def run_analysis_endpoint(
                 detail="Backtest run does not match the analyzed symbol",
             )
 
+    vision_configured = bool(vision_session.stats.get("configured"))
+    observed: dict = {}
+
+    def observe(db_, symbol_):
+        result = vision_session.observe(db_, symbol_)
+        if isinstance(result, dict):
+            observed["result"] = result
+        return result
+
     try:
         # ``get_llm`` owns the client lifecycle (yield dependency + finally).
         result = run_analysis(
-            db, symbol, llm, backtest_run_id=body.backtest_run_id
+            db,
+            symbol,
+            llm,
+            backtest_run_id=body.backtest_run_id,
+            vision=observe if vision_configured else None,
+            vision_required=(
+                _vision_gate_required(vision_session)
+                if vision_configured
+                else False
+            ),
         )
     except LLMNotConfigured as exc:
         raise HTTPException(
@@ -267,6 +361,9 @@ def run_analysis_endpoint(
             "gate_status": row.gate_status,
             "signal_id": signal.id if signal is not None else None,
         },
+    )
+    _record_vision_audit(
+        db, h.username, vision_configured, observed.get("result")
     )
     if signal is not None:
         record_audit(
