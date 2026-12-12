@@ -40,6 +40,11 @@
     <line x1="540" y1="483" x2="618" y2="483" stroke="#6a6480" stroke-width="1.4" marker-end="url(#a)"/>
     <text x="575" y="476" font-size="11" fill="#6a6480">No</text>
 
+    <rect x="600" y="536" width="200" height="56" rx="8" fill="#fff4e0" stroke="#d9902c" stroke-width="1.2"/>
+    <text x="700" y="558" text-anchor="middle" font-size="12" font-weight="600">La tesis se rompe</text>
+    <text x="700" y="576" text-anchor="middle" font-size="11" fill="#6a5220">sal antes del stop</text>
+    <line x1="550" y1="576" x2="598" y2="566" stroke="#6a6480" stroke-width="1.4" marker-end="url(#a)"/>
+
     <rect x="270" y="550" width="280" height="52" rx="8" fill="#e9f7ee" stroke="#2f9e5a" stroke-width="1.6"/>
     <text x="410" y="574" text-anchor="middle" font-weight="600">Compra límite + stop el mismo día</text>
     <text x="410" y="592" text-anchor="middle" font-size="11" fill="#3d6b4f">y anota la operación en el diario</text>

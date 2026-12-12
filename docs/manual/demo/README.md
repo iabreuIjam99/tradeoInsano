@@ -6,15 +6,17 @@ del repositorio.
 
 ## Qué copia de la instalación real
 
-Solo lectura: `instruments`, `watchlist_items`, `bars` y `news_items`. Así los
-gráficos y las noticias son los reales (Yahoo Finance) y las capturas no
-mezclan datos inventados con precios falsos.
+Solo lectura: `instruments`, `bars` y `news_items` de los símbolos del universo
+por defecto. Así los gráficos y las noticias son los reales (Yahoo Finance) y las
+capturas no mezclan datos inventados con precios falsos. La **watchlist es de
+demo** (el universo por defecto de la app), no la del usuario.
 
 ## Qué inventa
 
 - Cuenta paper con $10.000 y cuatro posiciones.
 - Tres posiciones reales de solo lectura, con avisos de concentración y stop.
-- Cinco tesis (una aprobada con backtest, tres en revisión, una de evitar).
+- Seis tesis (tres compras aprobadas, una rechazada por evidencia y dos que no
+  aplican).
 - Una señal de compra y cuatro notificaciones.
 - 33 snapshots de equity y dos reportes (diario y semanal).
 - Cinco corridas de ciclo en la auditoría.
@@ -34,4 +36,5 @@ demo, define antes:
 $env:TRADEO_DATA_DIR = "$env:TEMP\tradeo-manual-demo\data"
 $env:TRADEO_KEYS_DIR = "$env:TEMP\tradeo-manual-demo\keys"
 $env:TRADEO_DATABASE_URL = "sqlite:///$env:TEMP/tradeo-manual-demo/data/tradeoinsano.db"
+$env:TRADEO_ENABLE_SCHEDULER = "0"
 ```

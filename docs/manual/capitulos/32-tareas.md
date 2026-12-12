@@ -45,7 +45,9 @@ Get-Content .\logs\daily_report.log -Tail 20
 
 - **No encuentra Python**: la tarea usa la ruta de `backend\.venv`. Si moviste el
   repositorio, vuelve a registrar las tareas.
-- **409**: otro proceso está generando reportes. Espera y reintenta.
+- **Código de salida 1 con mensaje de lock ocupado**: otro proceso está
+  generando reportes. Espera y reintenta. (El 409 es solo de la API:
+  `POST /api/reports/{kind}`.)
 - **Permisos**: si el script avisa que no puede crear la tarea, ejecuta
   PowerShell como administrador.
 

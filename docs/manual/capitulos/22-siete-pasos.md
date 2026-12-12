@@ -36,8 +36,8 @@ esté escondiendo un desastre.
 
 Con la fórmula del capítulo 10. Siempre antes de abrir la aplicación del bróker.
 
-- Riesgo máximo: 1–2 % del capital.
-- Tope por posición: 25 %.
+- Riesgo máximo: el de tu tolerancia (0,5–2 % del capital).
+- Tope por posición: el de tu Misión (20–35 %).
 - Si el cálculo da cero o negativo, no hay operación.
 
 ## Paso 5 — Elige la orden y el momento
@@ -63,6 +63,6 @@ Anota la operación en tu diario y, si quieres que la app opine, añádela en
 - tesis que cambiaron de dirección,
 - operaciones que hiciste por impulso.
 
-> **Checklist corta:** datos frescos, gate aprobado, backtest presente, tamaño
-> calculado, límite puesto, stop colocado, diario escrito. Si falta una, no se
-> opera.
+**Checklist corta.** Datos frescos, gate aprobado, backtest presente, tamaño
+calculado, límite puesto, stop colocado, diario escrito. Si falta una, no se
+opera.

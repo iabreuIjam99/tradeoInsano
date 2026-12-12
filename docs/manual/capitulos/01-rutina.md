@@ -22,7 +22,7 @@
 | ¿Gate **Aprobada**? | Sigue | No operes |
 | ¿Confianza ≥ 60 %? | Sigue | No operes |
 | ¿Ya tienes esa posición? | No dupliques | Mantén o revisa |
-| ¿Cabe en 25 % y en tus 5 posiciones? | Calcula tamaño | Elige otra |
+| ¿Cabe en el tope de tu Misión? | Calcula tamaño | Elige otra |
 
 ## 4. Si compras
 

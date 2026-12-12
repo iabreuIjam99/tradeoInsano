@@ -3,6 +3,9 @@
 Hay diez pantallas en el menú y una más (`/analysis`) que se abre desde enlaces
 del panel. No necesitas todas todos los días: el capítulo 1 te dio la rutina.
 
+> **Datos simulados.** Las capturas de este manual salen de una instancia de
+> ejemplo: precios y noticias reales, dinero y tesis ficticios.
+
 ![Cómo se conectan las pantallas: datos, análisis y decisión.](assets/diagramas/mapa-pantallas.svg){width=100%}
 
 ## 5.1 Dashboard
@@ -11,8 +14,9 @@ del panel. No necesitas todas todos los días: el capítulo 1 te dio la rutina.
 
 Es el tablero de salud y el botón de arranque manual.
 
-- **API / LLM / Telegram**: si algo dice "No configurado" o "Sin respuesta", el
-  ciclo no va a producir nada útil.
+- **API / LLM / Telegram**: si la API no responde o el LLM no está configurado,
+  el ciclo no producirá análisis. Sin Telegram solo se pierden los avisos
+  externos; el panel sigue funcionando.
 - **Watchlist**: cuántos símbolos tienes.
 - **Última ejecución**: cuándo corrió el ciclo por última vez.
 - **Alertas hoy / Sin leer**: dos atajos a la bandeja.
@@ -102,13 +106,11 @@ fecha del último dato.
 Simula una estrategia sobre el histórico del símbolo. Eliges símbolo, estrategia
 (SMA Cross, Momentum, Mean Reversion, Buy and Hold), cash inicial y parámetros.
 
-![Detalle de una ejecución con folds y curva de equity.](assets/capturas/backtest-detalle.png){width=100%}
+![Detalle de una ejecución: métricas, comparación con SPY, folds y curva de equity.](assets/capturas/backtest-detalle.png){width=100%}
 
-El detalle muestra muestra completa, fuera de muestra, folds walk-forward,
+El detalle muestra la muestra completa, fuera de muestra, folds walk-forward,
 comparación contra SPY y curva de equity. El backtest es la prueba que el gate
 exige para aprobar una compra.
-
-![Folds walk-forward y curva de equity de la misma ejecución.](assets/capturas/backtest-detalle-2.png){width=100%}
 
 ## 5.8 Alertas
 
@@ -134,9 +136,10 @@ periodo, se marca **PROVISIONAL** y no publica alpha: es una regla anti-invenci�
 
 ![Mesa de análisis manual.](assets/capturas/analisis.png){width=100%}
 
-Se abre desde el Dashboard, la Mesa o el detalle de una tesis. Sirve para
-analizar un símbolo fuera del ciclo, ver las tesis recientes y ejecutar el
-pipeline a mano. Consume tokens: úsalo para revisar algo concreto.
+Se abre desde el Dashboard, la Mesa o el Portafolio. El título de la pantalla es
+**Mesa de análisis**: sirve para analizar un símbolo fuera del ciclo, ver las
+tesis recientes y ejecutar el pipeline a mano. Consume tokens: úsalo para
+revisar algo concreto.
 
 ## 5.11 En el móvil
 

@@ -29,8 +29,10 @@ día de mercado, después del cierre de Estados Unidos, hace un ciclo:
   referencia de tu Misión, compra y vende en papel y mide el acierto. **No hay
   dinero real.**
 - **Real (solo lectura).** Es tu registro manual de lo que tienes en el bróker.
-  Sirve para que la app opine sobre concentración, stop y riesgo. La app nunca
-  la modifica ni envía órdenes.
+  Sirve para que la app opine sobre concentración, stop y riesgo. La app **no la
+  modifica automáticamente ni la usa para operar**: tú la mantienes a mano
+  (alta, edición o CSV). "Solo lectura" aquí significa que no se envían órdenes
+  y que la app no se conecta a ningún bróker.
 
 > **La etiqueta manda.** Si una cifra dice `SIMULADO`, es dinero de mentira. Si
 > una pantalla dice `SOLO LECTURA · NO SE OPERA`, es tu registro y la app no
@@ -38,8 +40,8 @@ día de mercado, después del cierre de Estados Unidos, hace un ciclo:
 
 ## Qué esperar las primeras semanas
 
-- El ciclo analiza **5 símbolos por ciclo** por defecto. Con 13 símbolos en la
-  watchlist, la cobertura completa tarda unos días.
+- El ciclo analiza **5 símbolos por ciclo** por defecto. Si no defines universo y
+  tu watchlist tiene 13 símbolos, la cobertura completa tarda unos días.
 - La app prefiere **no recomendar** antes que recomendar sin backtest. Verás
   tesis en `En revisión` con el motivo escrito.
 - La cartera simulada se mueve con precios reales, pero el dinero sigue siendo

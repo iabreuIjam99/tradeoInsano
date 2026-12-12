@@ -43,8 +43,8 @@ volver cuando algo falle.
 > **Regla.** Las cajas violetas como esta marcan algo que no deberías saltarte:
 > un límite, una advertencia o un paso obligatorio.
 
-Los bloques con fondo gris son comandos que puedes copiar y pegar en
-PowerShell, siempre desde la carpeta raíz del repositorio:
+Los bloques con fondo gris son comandos, fórmulas o ejemplos que puedes copiar
+y pegar en PowerShell, siempre desde la carpeta raíz del repositorio:
 
 ```powershell
 .\scripts\dev-backend.ps1

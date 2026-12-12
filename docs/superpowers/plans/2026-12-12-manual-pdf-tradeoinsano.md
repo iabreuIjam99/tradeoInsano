@@ -86,7 +86,7 @@
 - Produce: `%TEMP%\tradeo-manual-demo\{data,keys}\` con DB completa y usuario `owner` / clave `manual-demo-2026`.
 - Produce: `--verify` imprime y valida: 1 misión, ≥4 posiciones paper, 2 reales, 3 tesis, 3 señales, ≥8 alertas, 2 reportes, ≥30 snapshots de equity, barras copiadas.
 
-- [ ] **Paso 1:** script que copie solo lectura de `data/tradeoinsano.db` (a una copia en `%TEMP%`) e importe `instruments`, `bars`, `news_items`, `watchlist_items` a la DB demo nueva.
+- [ ] **Paso 1:** script que copie solo lectura de `data/tradeoinsano.db` (a una copia en `%TEMP%`) e importe `instruments`, `bars`, `news_items` de los símbolos del universo por defecto (la watchlist demo es fija, no la del usuario) a la DB demo nueva.
 - [ ] **Paso 2:** sembrar cartera paper coherente: capital 10.000, 4 posiciones con precios de cierre reales de la última barra, P&L calculado, 30 snapshots de equity con curva suave y drawdown.
 - [ ] **Paso 3:** sembrar 2 posiciones reales (solo lectura) con concentración alta y una bajo el stop, para que se vean los avisos.
 - [ ] **Paso 4:** sembrar 1 backtest aprobado y 3 tesis (una `buy` con gate `approved`, una `hold`, una `avoid`), 3 señales y 8 notificaciones leídas/no leídas.
@@ -149,7 +149,7 @@
 - [ ] **Paso 2:** capítulo 9 «Del panel a la orden: 7 pasos»: frescura de datos → gate → tamaño → tipo de orden → stop → registro → revisión semanal.
 - [ ] **Paso 3:** capítulo 10 «Cuántas acciones comprar»: `riesgo$ = capital × 1–2 %`; `acciones = floor(riesgo$ / (entrada − stop))`; tope `capital × 25 %`; ejemplo completo con 10.000, entrada 100, stop 92 → 12 acciones máx por riesgo y 25 por tope → 12.
 - [ ] **Paso 4:** capítulo 11 «Tipos de orden»: mercado vs límite, stop-loss vs stop-limit, GTC, huecos, pre/post mercado, fracciones.
-- [ ] **Paso 5:** capítulo 12 «Los cuatro escenarios»: comprar al día siguiente, mantener, salta el stop, abre con hueco; árbol de decisión.
+- [ ] **Paso 5:** capítulo 12 «Los cinco escenarios»: comprar al día siguiente, mantener, salta el stop, abre con hueco y la tesis se rompe antes del stop; árbol de decisión.
 - [ ] **Paso 6:** capítulo 13 «Elegir bróker»: 8 preguntas (mercado, comisiones, fracciones, tipos de orden, mínimos, divisa/FX, retiros, regulación) y banderas rojas.
 - [ ] **Paso 7:** capítulo 14 «Errores del principiante»: FOMO, venganza, sobredimensionar, ignorar el stop, operar de más, obedecer al LLM a ciegas.
 - [ ] **Paso 8:** `check_manual.py --facts`: verificar el ejemplo numérico (12 acciones) presente y coherente.
@@ -188,7 +188,7 @@
 
 - [ ] **Paso 1:** diagrama del ciclo diario (9 pasos → 6 cajas + decisión de gate).
 - [ ] **Paso 2:** anatomía de una señal (entrada, stop, objetivo, confianza, gate, evidencia).
-- [ ] **Paso 3:** árbol de decisión de los cuatro escenarios.
+- [ ] **Paso 3:** árbol de decisión de los cinco escenarios.
 - [ ] **Paso 4:** mapa de las 10 pantallas y qué alimenta a qué.
 - [ ] **Paso 5:** insertar con pie de figura numerado; compilar; verificar que SVG escala sin pixelarse.
 - [ ] **Paso 6:** commit.

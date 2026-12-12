@@ -17,14 +17,14 @@ tiene más oportunidades: tiene más formas de perder.
 
 ## 3. Máximo 25 % en una sola posición
 
-Con cinco posiciones, ninguna debería pasar de una cuarta parte de tu capital.
-Si una posición crece hasta el 40 %, tienes un problema de concentración, no un
-éxito.
+Con el perfil moderado, ninguna posición debería pasar de una cuarta parte de tu
+capital (20 % en conservadora, 35 % en agresiva). Si una posición crece hasta el
+40 %, tienes un problema de concentración, no un éxito.
 
 ## 4. Máximo cinco posiciones
 
-Más posiciones no es más diversificación: es más trabajo y menos atención. Con
-cinco puedes seguir cada tesis.
+Más posiciones no es más diversificación: es más trabajo y menos atención. El
+perfil moderado y el conservador permiten cinco; el agresivo, ocho.
 
 ## 5. Stop del −8 % (o el de la tesis)
 
@@ -34,14 +34,14 @@ abajo** para evitar la pérdida.
 
 ## 6. Riesgo del 1 % a 2 % por operación
 
-Si tu stop se ejecuta, no deberías perder más del 1–2 % de tu capital total.
-Con 10.000 USD, entre 100 y 200 USD. Esa cifra es la que decide cuántas acciones
-comprar (capítulo 10), no al revés.
+Si tu stop se ejecuta, no deberías perder más del 1–2 % de tu capital total
+(0,5 % en conservadora). Con 10.000 USD, entre 100 y 200 USD. Esa cifra es la
+que decide cuántas acciones comprar (capítulo 10), no al revés.
 
 ## 7. Freno diario del 5 %
 
-Si un día pierdes el 5 % del capital, cierra la plataforma. El mercado abre
-mañana; tu cabeza necesita descansar.
+Si un día pierdes el 5 % del capital, cierra la plataforma (3 % en conservadora,
+8 % en agresiva). El mercado abre mañana; tu cabeza necesita descansar.
 
 ## 8. Diario de operaciones
 

@@ -34,7 +34,8 @@ Pasos:
 1. Elige el proveedor. La URL base se rellena sola.
 2. Escribe el modelo o pulsa **Cargar modelos** para ver la lista del proveedor.
 3. Pega la API key (salvo Ollama).
-4. Pulsa **Probar conexión**. Debe responder "Conexión correcta".
+4. Pulsa **Probar conexión**. Si el proveedor responde, verás un mensaje de
+   éxito del tipo "Models retrieved successfully" (modelos recuperados).
 5. Pulsa **Guardar**.
 
 > **Si la prueba falla.** Revisa la URL (debe terminar en `/v1`), el nombre

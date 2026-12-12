@@ -26,7 +26,8 @@ para que puedas revisarlo con calma.
 6. **Sintetiza** una tesis con acción, confianza, entrada, stop, objetivo y
    horizonte.
 7. **Pasa el gate**: evidencia mínima, datos frescos y backtest registrado. Si
-   falla, queda `En revisión` con el motivo.
+   falla algo duro, queda `Rechazada`; si solo falta algo blando, `En revisión`.
+   El motivo exacto se guarda con la tesis.
 8. **Crea la señal** solo si la tesis es de compra, está aprobada y supera el
    60 % de confianza.
 9. **Actualiza la cartera paper** y marca stops y objetivos alcanzados.
@@ -46,7 +47,7 @@ para que puedas revisarlo con calma.
 | Estado | Qué significa | Qué hacer |
 |---|---|---|
 | `completed` | Terminó bien | Nada |
-| `skipped` | No había LLM configurado | Configura el proveedor |
+| `skipped` | El ciclo no analizó: sin LLM, análisis desactivado o límite de tokens | Mira el motivo en Mesa |
 | `failed` | Un error cortó el ciclo | Revisa el detalle y los logs |
 | `409` al ejecutar | Ya hay un ciclo en curso | Espera a que termine |
 

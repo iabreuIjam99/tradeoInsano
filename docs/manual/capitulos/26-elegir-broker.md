@@ -62,5 +62,5 @@ Abre la cuenta con el **mínimo** y opera en pequeño durante un mes. Aprende c�
 se comportan las órdenes, los horarios y los retiros con poco dinero. Después
 decides si esa plataforma merece tu capital.
 
-> **El bróker no es tu asesor.** Aunque te llame un "ejecutivo", su trabajo es
-> que operes, no que ganes. La estrategia es tuya; la app te ayuda a pensarla.
+**El bróker no es tu asesor.** Aunque te llame un "ejecutivo", su trabajo es que
+operes, no que ganes. La estrategia es tuya; la app te ayuda a pensarla.

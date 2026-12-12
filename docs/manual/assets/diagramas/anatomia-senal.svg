@@ -16,7 +16,7 @@
     <text x="250" y="116" font-size="17" font-weight="600" fill="#b03030">632,35</text>
 
     <text x="340" y="96" font-size="11" fill="#6a6480">Objetivo</text>
-    <text x="340" y="116" font-size="17" font-weight="600" fill="#2b7a4c">756,07</text>
+    <text x="340" y="116" font-size="17" font-weight="600" fill="#2b7a4c">763,81</text>
 
     <rect x="50" y="146" width="340" height="64" rx="7" fill="#efeafd"/>
     <text x="62" y="168" font-size="11" fill="#5b4a9e">MOTIVOS DEL GATE</text>
@@ -41,7 +41,7 @@
 
     <text x="535" y="86" font-weight="600">Gate</text>
     <text x="535" y="104" font-size="11" fill="#4b4b5a">aprobada solo con evidencia y backtest;</text>
-    <text x="535" y="120" font-size="11" fill="#4b4b5a">«en revisión» no se opera</text>
+    <text x="535" y="120" font-size="11" fill="#4b4b5a">«en revisión» o «rechazada» no se operan</text>
 
     <text x="535" y="166" font-weight="600">Confianza</text>
     <text x="535" y="184" font-size="11" fill="#4b4b5a">bajo 60 % no se alerta ni se opera</text>

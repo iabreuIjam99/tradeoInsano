@@ -42,30 +42,32 @@ encendido.
 
 ## C. Comandos de referencia
 
+**Arranque y scheduler:**
+
 ```powershell
-# Arranque
 .\scripts\dev-backend.ps1
 .\scripts\dev-frontend.ps1
 
-# Sin scheduler
 $env:TRADEO_ENABLE_SCHEDULER = "0"
 .\scripts\dev-backend.ps1
+```
 
-# Reportes por CLI
+**Reportes por CLI y tareas de Windows:**
+
+```powershell
 cd backend
 .\.venv\Scripts\python.exe -m app.reports.cli report --kind daily
 .\.venv\Scripts\python.exe -m app.reports.cli report --kind weekly
-
-# Tareas de Windows
 .\scripts\register_daily_report_task.ps1
+```
 
-# Calidad
+**Calidad y manual:**
+
+```powershell
 backend\.venv\Scripts\python.exe -m pytest backend\tests -q
 backend\.venv\Scripts\python.exe -m ruff check backend scripts
 npm --prefix frontend run build
 npm --prefix frontend run lint
-
-# Manual
 .\docs\manual\build.ps1
 backend\.venv\Scripts\python.exe scripts\check_manual.py --all
 ```

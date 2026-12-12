@@ -9,7 +9,7 @@
 | "Ya hay un ciclo en ejecución" (409) | Ciclo en curso | Espera; no dupliques |
 | "Contraseña incorrecta" | Clave equivocada | Vuelve a escribirla |
 | "Demasiados intentos. Espera un minuto." | Rate limit del login | Espera 60 s |
-| El ciclo dice `skipped` | Sin LLM configurado | Configura proveedor |
+| El ciclo dice `skipped` | Sin LLM, análisis desactivado o límite de tokens | Mira el motivo en Mesa |
 | El ciclo dice `failed` | Error del proveedor o de datos | Mira el detalle en Mesa |
 | "Datos stale" | Último cierre viejo | Sincroniza en Mercado |
 | No aparecen noticias | Símbolo sin noticias o sin sync | Sincroniza el símbolo |
@@ -31,6 +31,7 @@
 
 - ¿Hay LLM configurado? **Configuración → Estado actual**.
 - ¿El proveedor responde? Usa **Probar conexión**.
+- ¿El análisis automático está activado? **Alertas → Preferencias**.
 - ¿Hay símbolos en la watchlist? **Mercado**.
 - ¿El universo de la Misión excluye los símbolos? **Misión**.
 - ¿Se alcanzó el límite diario de tokens? **Mesa → Ajustes**.

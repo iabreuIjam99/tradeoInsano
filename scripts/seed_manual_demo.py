@@ -37,7 +37,7 @@ PASSWORD = "manual-demo-2026"
 
 DEMO_POSITIONS = [
     # symbol, qty, entry, stop, target, entry days ago
-    ("META", 3.0, 640.00, 589.00, 760.00, 24),
+    ("META", 1.94, 640.00, 589.00, 760.00, 24),
     ("NVDA", 8.0, 118.00, 108.50, 140.00, 18),
     ("AAPL", 5.0, 360.00, 331.20, 402.00, 12),
     ("AMZN", 4.0, 240.00, 220.80, 276.00, 7),
@@ -93,17 +93,46 @@ def _reset_demo() -> None:
     DEMO_KEYS.mkdir(parents=True)
 
 
+DEMO_WATCHLIST = [
+    # Universo por defecto de la app (no la watchlist real del usuario).
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "JPM",
+    "V",
+    "SPY",
+    "QQQ",
+    "VOO",
+]
+
+
 def _copy_market_data() -> None:
     if not REAL_DB.exists():
         raise SystemExit(f"No existe la base real: {REAL_DB}")
     src = sqlite3.connect(f"file:{REAL_DB.as_posix()}?mode=ro", uri=True)
     dst = sqlite3.connect(DEMO_DB)
     dst.execute("PRAGMA journal_mode=WAL")
-    for table in ("instruments", "watchlist_items", "bars", "news_items"):
-        rows = src.execute(f"select * from {table}").fetchall()
-        placeholders = ",".join("?" for _ in rows[0])
+    placeholders = ",".join("?" for _ in DEMO_WATCHLIST)
+    for table in ("instruments", "bars", "news_items"):
+        rows = src.execute(
+            f"select * from {table} where symbol in ({placeholders})",
+            DEMO_WATCHLIST,
+        ).fetchall()
+        if not rows:
+            continue
+        marks = ",".join("?" for _ in rows[0])
         dst.executemany(
-            f"insert or replace into {table} values ({placeholders})", rows
+            f"insert or replace into {table} values ({marks})", rows
+        )
+    # La watchlist es de demo: el universo por defecto, con fechas escalonadas.
+    for offset, symbol in enumerate(DEMO_WATCHLIST):
+        dst.execute(
+            "insert or replace into watchlist_items (symbol, added_at) values (?, ?)",
+            (symbol, f"2026-11-{10 + offset:02d} 09:00:00"),
         )
     dst.commit()
     dst.close()
@@ -164,9 +193,7 @@ def _seed_mission(db) -> None:
             name="Misión principal",
             reference_capital=10_000.0,
             tolerance="moderada",
-            universe_json=json.dumps(
-                ["META", "NVDA", "AAPL", "AMZN", "MSFT"]
-            ),
+            universe_json=json.dumps(["META", "NVDA", "AAPL", "AMZN", "MSFT"]),
             max_position_pct=0.25,
             max_daily_loss_pct=0.05,
             max_positions=5,
@@ -246,7 +273,12 @@ def _seed_backtests(db) -> dict[str, int]:
         return [trade for trade in trades if trade.date in dates]
 
     runs: dict[str, int] = {}
-    for symbol, strategy_name in (("META", "momentum"), ("NVDA", "sma_cross")):
+    for symbol, strategy_name in (
+        ("META", "momentum"),
+        ("NVDA", "sma_cross"),
+        ("AAPL", "sma_cross"),
+        ("AMZN", "momentum"),
+    ):
         rows = (
             db.query(Bar)
             .filter(Bar.symbol == symbol)
@@ -409,12 +441,18 @@ def _safe(value):
 
 
 def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
+    from app.analysis.gate import evaluate_thesis
     from app.models.thesis import Thesis
 
-    closes = _latest_closes(db, ["META", "NVDA", "TSLA"])
+    closes = _latest_closes(
+        db, ["META", "NVDA", "TSLA", "AAPL", "AMZN", "GOOGL"]
+    )
     meta = closes["META"]
     nvda = closes["NVDA"]
     tsla = closes["TSLA"]
+    aapl = closes["AAPL"]
+    amzn = closes["AMZN"]
+    googl = closes["GOOGL"]
 
     rows = [
         {
@@ -423,7 +461,7 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             "confidence": 0.68,
             "entry": round(meta * 0.995, 2),
             "stop": round(meta * 0.92, 2),
-            "target": round(meta * 1.10, 2),
+            "target": round(meta * 0.995 + 1.55 * (meta * 0.995 - meta * 0.92), 2),
             "horizon_days": 30,
             "thesis_text": (
                 "META rompe al alza con volumen por encima de la media y se "
@@ -433,12 +471,28 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
                 "a la monetización de IA. El plan es comprar en la zona de "
                 f"{round(meta * 0.995, 2)}, con stop en {round(meta * 0.92, 2)} "
                 "bajo la media de 50 sesiones y objetivo en "
-                f"{round(meta * 1.10, 2)}, camino del máximo de 52 semanas."
+                f"{round(meta * 0.995 + 1.55 * (meta * 0.995 - meta * 0.92), 2)}, "
+                "camino del máximo de 52 semanas."
             ),
             "evidence": [
                 {"kind": "price", "ref": "META", "detail": f"Cierre {meta:.2f}"},
                 {"kind": "indicator", "ref": "trend", "detail": "Tendencia up"},
                 {"kind": "indicator", "ref": "rsi14", "detail": "RSI14 62.5"},
+                {
+                    "kind": "observation",
+                    "ref": "technical:Estructura",
+                    "detail": (
+                        "Precio sobre EMA20, EMA50 y SMA200 con volumen por "
+                        "encima de la media de 20 sesiones."
+                    ),
+                },
+                {
+                    "kind": "observation",
+                    "ref": "news:Monetización",
+                    "detail": (
+                        "Titulares sobre resultados sólidos y monetización de IA."
+                    ),
+                },
                 {
                     "kind": "news",
                     "ref": "IBD",
@@ -525,7 +579,7 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             "confidence": 0.61,
             "entry": 360.00,
             "stop": 331.20,
-            "target": 402.00,
+            "target": 404.00,
             "horizon_days": 25,
             "thesis_text": (
                 "AAPL corrige desde máximos y se apoya en la zona de 335-340, "
@@ -536,11 +590,21 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
                 "con volumen; el stop va bajo el mínimo de la corrección."
             ),
             "evidence": [
-                {"kind": "price", "ref": "AAPL", "detail": "Cierre 338,65"},
+                {"kind": "price", "ref": "AAPL", "detail": f"Cierre {aapl:.2f}"},
                 {
                     "kind": "indicator",
                     "ref": "sma200",
                     "detail": "Precio sobre la media de 200 sesiones",
+                },
+                {
+                    "kind": "observation",
+                    "ref": "technical:Corrección",
+                    "detail": "Corrección ordenada sobre la SMA200 con volumen bajo.",
+                },
+                {
+                    "kind": "observation",
+                    "ref": "news:Demanda",
+                    "detail": "Titulares mixtos sobre demanda en China.",
                 },
             ],
             "risks": [
@@ -563,7 +627,7 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             },
             "gate_status": "needs_review",
             "gate_reasons": ["Sin backtest"],
-            "backtest_run_id": None,
+            "backtest_run_id": runs.get("AAPL"),
         },
         {
             "symbol": "AMZN",
@@ -581,11 +645,21 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
                 "bajo el mínimo del rango y objetivo en la resistencia previa."
             ),
             "evidence": [
-                {"kind": "price", "ref": "AMZN", "detail": "Cierre 252,39"},
+                {"kind": "price", "ref": "AMZN", "detail": f"Cierre {amzn:.2f}"},
                 {
                     "kind": "indicator",
                     "ref": "volume",
                     "detail": "Volumen decreciente en retrocesos",
+                },
+                {
+                    "kind": "observation",
+                    "ref": "technical:Rango",
+                    "detail": "Rango estrecho sobre la SMA50 con volumen seco.",
+                },
+                {
+                    "kind": "observation",
+                    "ref": "news:AWS",
+                    "detail": "Titulares sobre margen de AWS y publicidad.",
                 },
             ],
             "risks": [
@@ -608,6 +682,50 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             },
             "gate_status": "needs_review",
             "gate_reasons": ["Sin backtest"],
+            "backtest_run_id": runs.get("AMZN"),
+        },
+        {
+            "symbol": "GOOGL",
+            "action": "buy",
+            "confidence": 0.64,
+            "entry": round(googl * 0.99, 2),
+            "stop": round(googl * 0.94, 2),
+            "target": round(googl * 1.02, 2),
+            "horizon_days": 20,
+            "thesis_text": (
+                "GOOGL rebota desde la media de 50 sesiones, pero el contexto "
+                "solo alcanza para dos observaciones y no hay backtest "
+                "registrado. La idea queda sobre la mesa hasta que haya "
+                "evidencia suficiente."
+            ),
+            "evidence": [
+                {"kind": "price", "ref": "GOOGL", "detail": f"Cierre {googl:.2f}"},
+                {
+                    "kind": "indicator",
+                    "ref": "sma50",
+                    "detail": "Rebote en la media de 50 sesiones",
+                },
+            ],
+            "risks": [
+                "Rebote sin volumen de confirmación.",
+                "Sin backtest no hay prueba de la ventaja.",
+            ],
+            "agents": {
+                "technical": {
+                    "stance": "neutral",
+                    "confidence": 0.54,
+                    "observations": ["Rebote en SMA50."],
+                    "risks": ["Falta de volumen."],
+                },
+                "news": {
+                    "stance": "neutral",
+                    "confidence": 0.5,
+                    "observations": ["Sin catalizador claro."],
+                    "risks": ["Competencia en publicidad."],
+                },
+            },
+            "gate_status": "rejected",
+            "gate_reasons": ["Evidencia insuficiente (<3)"],
             "backtest_run_id": None,
         },
         {
@@ -690,6 +808,39 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
                     ),
                     allow_nan=False,
                 )
+        close = closes[item["symbol"]]
+        atr14 = round(close * 0.035, 4)
+        gate_status, gate_reasons = evaluate_thesis(
+            {
+                "action": item["action"],
+                "confidence": item["confidence"],
+                "entry": item["entry"],
+                "stop": item["stop"],
+                "target": item["target"],
+                "horizon_days": item["horizon_days"],
+            },
+            item["evidence"],
+            context={
+                "stale": False,
+                "reference_close": close,
+                "atr14": atr14,
+            },
+            agents=item["agents"],
+            backtest=json.loads(snapshot_json) if snapshot_json else None,
+        )
+        expected = {
+            "META": "approved",
+            "AAPL": "approved",
+            "AMZN": "approved",
+            "GOOGL": "rejected",
+            "NVDA": "not_applicable",
+            "TSLA": "not_applicable",
+        }[item["symbol"]]
+        if gate_status != expected:
+            raise SystemExit(
+                f"El gate real dio {gate_status} para {item['symbol']} "
+                f"(esperado {expected}): {gate_reasons}"
+            )
         thesis = Thesis(
             symbol=item["symbol"],
             action=item["action"],
@@ -702,10 +853,8 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             evidence_json=json.dumps(item["evidence"], ensure_ascii=False),
             risks_json=json.dumps(item["risks"], ensure_ascii=False),
             agent_outputs_json=json.dumps(item["agents"], ensure_ascii=False),
-            gate_status=item["gate_status"],
-            gate_reasons_json=json.dumps(
-                item["gate_reasons"], ensure_ascii=False
-            ),
+            gate_status=gate_status,
+            gate_reasons_json=json.dumps(gate_reasons, ensure_ascii=False),
             model="deepseek-chat",
             usage_json=json.dumps(
                 {
@@ -718,8 +867,8 @@ def _seed_theses(db, runs: dict[str, int]) -> dict[str, int]:
             backtest_metrics_json=snapshot_json,
             as_of=(today - timedelta(days=offset)).isoformat(),
             stale=False,
-            reference_close=item["entry"],
-            atr14=round(item["entry"] * 0.035, 2),
+            reference_close=close,
+            atr14=atr14,
             context_hash=f"demo{offset:060d}",
             created_at=datetime.now(UTC) - timedelta(days=offset, hours=2),
         )
@@ -784,11 +933,11 @@ def _seed_signals(db, thesis_ids: dict[str, int]) -> dict[str, int]:
             thesis_id=meta_id,
             symbol="META",
             action="buy",
-            entry=684.90,
-            stop=632.30,
-            target=756.07,
+            entry=683.90,
+            stop=632.35,
+            target=762.00,
             confidence=0.68,
-            size_qty=3.0,
+            size_qty=1.94,
             risk_dollars=100.0,
             dedupe_key="demo:signal:META:buy:2026-12-11",
             status="created",
@@ -816,6 +965,24 @@ def _seed_signals(db, thesis_ids: dict[str, int]) -> dict[str, int]:
             2.0,
         ),
     ]
+    bodies = [
+        (
+            "META · comprar a 683,90 · stop 632,35 · objetivo 762,00 · "
+            "confianza 68 %. SIMULADO: no es una orden."
+        ),
+        (
+            "META · comprar a 683,90 · stop 632,35 · objetivo 762,00 · "
+            "confianza 68 %. SIMULADO: no es una orden."
+        ),
+        (
+            "SIMULADO · Reporte diario 2026-12-11 · Equity y retorno de la "
+            "cartera paper, comparados con SPY. No es un extracto real."
+        ),
+        (
+            "Ciclo completado · 3 símbolos analizados · 0 errores · "
+            "38.200 tokens. Detalle en Mesa."
+        ),
+    ]
     for index, (channel, title, priority, read_at, ago) in enumerate(messages):
         key = f"demo:notification:{index}"
         if db.query(Notification).filter(Notification.dedupe_key == key).first():
@@ -825,15 +992,13 @@ def _seed_signals(db, thesis_ids: dict[str, int]) -> dict[str, int]:
                 signal_id=meta.id if index < 2 else 0,
                 channel=channel,
                 title=title,
-                body=(
-                    "META · comprar a 684,90 · stop 632,30 · objetivo 756,07 · "
-                    "confianza 68 %. SIMULADO: no es una orden."
-                ),
+                body=bodies[index],
                 priority=priority,
                 dedupe_key=key,
                 status="sent",
                 created_at=datetime.now(UTC) - timedelta(days=ago),
-                read_at=read_at,            )
+                read_at=read_at,
+            )
         )
     db.commit()
     return {"META": meta.id}
@@ -843,7 +1008,7 @@ def _seed_audit(db) -> None:
     from app.models.audit import AuditEvent
 
     now = datetime.now(UTC)
-    for offset in range(5):
+    for offset in range(4, -1, -1):
         ran_at = now - timedelta(days=offset, hours=3)
         symbols = ["META", "NVDA", "AAPL"][: 3 - (offset % 2)]
         detail = {
@@ -1019,17 +1184,17 @@ def verify() -> int:
         "paper_account": 1,
         "paper_positions": 4,
         "real_positions": 3,
-        "theses": 5,
+        "theses": 6,
         "signals": 1,
         "notifications": 4,
-        "backtest_runs": 2,
+        "backtest_runs": 4,
         "equity_snapshots": 33,
         "reports": 2,
         "audit_events": 18,
-        "bars": 6000,
+        "bars": 5900,
         "news_items": 100,
-        "instruments": 10,
-        "watchlist_items": 10,
+        "instruments": 11,
+        "watchlist_items": 11,
         "chart_observations": 2,
     }
     failures = [

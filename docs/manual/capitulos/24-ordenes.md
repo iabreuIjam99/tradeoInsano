@@ -65,5 +65,5 @@ En una operación pequeña, las comisiones pueden comerse el beneficio. Súmalas
 antes de decidir: si el objetivo de la tesis es +10 % y las comisiones son 1 %,
 tu ganancia real es menor.
 
-> **Regla práctica.** Entrada con límite, salida por stop-loss, nada a mercado
-> en los primeros 15 minutos.
+**Regla práctica.** Entrada con límite, salida por stop-loss y nada a mercado en
+los primeros 15 minutos.

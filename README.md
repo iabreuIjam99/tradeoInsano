@@ -13,9 +13,9 @@ para contexto y avisos, pero no se opera desde la app.
 
 ## Manual de uso y operación
 
-Para leer sin tecnicismos: **`docs/manual/dist/tradeoinsano-manual.pdf`** (53
-páginas). Cubre el uso del panel, cómo convertir una señal en una orden real y
-cómo mantener la instalación. Se compila desde `docs/manual/` con
+Para leer sin tecnicismos: **`docs/manual/dist/tradeoinsano-manual.pdf`** (54
+páginas, 53 numeradas). Cubre el uso del panel, cómo convertir una señal en una
+orden real y cómo mantener la instalación. Se compila desde `docs/manual/` con
 `.\docs\manual\build.ps1`.
 
 

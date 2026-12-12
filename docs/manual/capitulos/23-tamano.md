@@ -9,9 +9,14 @@ necesitas saber hacerla para entender la señal y para operar en tu bróker.
 riesgo_en_dólares = capital × riesgo_por_operación
 riesgo_por_accion = entrada − stop
 acciones_por_riesgo = riesgo_en_dólares / riesgo_por_accion
-acciones_por_tope   = (capital × 25 %) / entrada
-acciones            = mínimo(acciones_por_riesgo, acciones_por_tope)
+acciones_por_tope   = (capital × tope_por_posición) / entrada
+acciones_por_caja   = efectivo_disponible / entrada
+acciones            = mínimo(las tres)
 ```
+
+`riesgo_por_operación` y `tope_por_posición` salen de tu Misión: 0,5 %/20 % en
+conservadora, 1 %/25 % en moderada, 2 %/35 % en agresiva. El motor también para
+si ya tienes el máximo de posiciones.
 
 Redondea **hacia abajo**: nunca compras 12,7 acciones si tu bróker no acepta
 fracciones.
@@ -49,10 +54,15 @@ Puedes usarla directamente. Si cambias el capital o el stop, recalcula.
 
 ## Cuando el resultado es cero
 
-- `acciones = 0` cuando el precio ya subió tanto que el stop está por encima de
-  la entrada, o cuando no hay capital.
-- Si el precio está por debajo del stop de la tesis, la idea ya se rompió: no se
-  compra.
+El motor devuelve `acciones = 0` cuando:
+
+- el stop es mayor o igual que la entrada (la idea ya se rompió),
+- no hay efectivo suficiente,
+- ya alcanzaste el máximo de posiciones de tu Misión,
+- el cálculo de riesgo o de tope da una cantidad menor que una acción.
+
+Si el precio está por debajo del stop de la tesis, no se compra: el plan ya
+falló antes de empezar.
 
 ## Con fractional shares
 
