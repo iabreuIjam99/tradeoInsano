@@ -42,7 +42,7 @@ $pandocArgs = @(
     "--to=typst"
     "--template=./plantilla.typ"
     "--toc"
-    "--toc-depth=2"
+    "--toc-depth=1"
     "--metadata=title=TradeoInsano"
     "--metadata=subtitle=Manual de uso y operacion"
     "--metadata=version=$version"

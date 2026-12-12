@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" width="860" height="420" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="860" height="420" fill="#ffffff"/>
+  <g fill="#15151a" font-size="12.5">
+    <rect x="30" y="30" width="380" height="330" rx="10" fill="#f8f7fc" stroke="#b8b2d6" stroke-width="1.3"/>
+    <text x="50" y="58" font-size="15" font-weight="600">META · comprar</text>
+    <rect x="300" y="42" width="90" height="24" rx="12" fill="#e9f7ee" stroke="#2f9e5a"/>
+    <text x="345" y="58" text-anchor="middle" font-size="10.5" fill="#2b6b45">Aprobada</text>
+
+    <text x="50" y="96" font-size="11" fill="#6a6480">Confianza</text>
+    <text x="50" y="116" font-size="17" font-weight="600">68 %</text>
+
+    <text x="150" y="96" font-size="11" fill="#6a6480">Entrada</text>
+    <text x="150" y="116" font-size="17" font-weight="600">683,90</text>
+
+    <text x="250" y="96" font-size="11" fill="#6a6480">Stop</text>
+    <text x="250" y="116" font-size="17" font-weight="600" fill="#b03030">632,35</text>
+
+    <text x="340" y="96" font-size="11" fill="#6a6480">Objetivo</text>
+    <text x="340" y="116" font-size="17" font-weight="600" fill="#2b7a4c">756,07</text>
+
+    <rect x="50" y="146" width="340" height="64" rx="7" fill="#efeafd"/>
+    <text x="62" y="168" font-size="11" fill="#5b4a9e">MOTIVOS DEL GATE</text>
+    <text x="62" y="188" font-size="12">Sin motivos de bloqueo · 5 pliegues OOS</text>
+
+    <text x="50" y="240" font-size="11" fill="#6a6480">EVIDENCIA (4)</text>
+    <rect x="50" y="250" width="160" height="34" rx="6" fill="#ffffff" stroke="#d9d4ea"/>
+    <text x="60" y="271" font-size="11">Precio · cierre 687,34</text>
+    <rect x="225" y="250" width="165" height="34" rx="6" fill="#ffffff" stroke="#d9d4ea"/>
+    <text x="235" y="271" font-size="11">RSI14 · 62,5</text>
+    <rect x="50" y="294" width="160" height="34" rx="6" fill="#ffffff" stroke="#d9d4ea"/>
+    <text x="60" y="315" font-size="11">Tendencia · up</text>
+    <rect x="225" y="294" width="165" height="34" rx="6" fill="#ffffff" stroke="#d9d4ea"/>
+    <text x="235" y="315" font-size="11">Noticia · IBD</text>
+
+    <g stroke="#7c5cff" stroke-width="1.2" fill="none" stroke-dasharray="3 3">
+      <line x1="410" y1="108" x2="520" y2="90"/>
+      <line x1="410" y1="108" x2="520" y2="170"/>
+      <line x1="410" y1="108" x2="520" y2="250"/>
+      <line x1="410" y1="200" x2="520" y2="330"/>
+    </g>
+
+    <text x="535" y="86" font-weight="600">Gate</text>
+    <text x="535" y="104" font-size="11" fill="#4b4b5a">aprobada solo con evidencia y backtest;</text>
+    <text x="535" y="120" font-size="11" fill="#4b4b5a">«en revisión» no se opera</text>
+
+    <text x="535" y="166" font-weight="600">Confianza</text>
+    <text x="535" y="184" font-size="11" fill="#4b4b5a">bajo 60 % no se alerta ni se opera</text>
+
+    <text x="535" y="246" font-weight="600">Entrada, stop y objetivo</text>
+    <text x="535" y="264" font-size="11" fill="#4b4b5a">zona de compra, límite de pérdida</text>
+    <text x="535" y="280" font-size="11" fill="#4b4b5a">y salida esperada</text>
+
+    <text x="535" y="326" font-weight="600">Evidencia</text>
+    <text x="535" y="344" font-size="11" fill="#4b4b5a">precio, indicadores, noticias y visión;</text>
+    <text x="535" y="360" font-size="11" fill="#4b4b5a">el gate cuenta cuántas y de qué tipo</text>
+  </g>
+</svg>

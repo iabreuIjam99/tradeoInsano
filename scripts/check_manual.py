@@ -22,15 +22,12 @@ CHAPTERS = MANUAL / "capitulos"
 MOJIBAKE = ("Ã¡", "Ã©", "Ã­", "Ã³", "Ãº", "Ã±", "Â¿", "Â¡", "â€“", "â€”", "â‚¬")
 
 FACTS = {
-    "18:15": "hora del ciclo",
-    "−8 %": "stop sugerido",
-    "−8%": "stop sugerido",
-    "25 %": "máximo por posición",
-    "25%": "máximo por posición",
-    "60 %": "confianza mínima",
-    "60%": "confianza mínima",
-    "3 días": "anti-spam",
-    "5 símbolos": "cobertura por defecto",
+    "hora del ciclo": ("18:15",),
+    "stop sugerido": ("−8 %", "−8%"),
+    "máximo por posición": ("25 %", "25%"),
+    "confianza mínima": ("60 %", "60%"),
+    "anti-spam": ("3 días",),
+    "cobertura por defecto": ("5 símbolos",),
 }
 
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
@@ -60,7 +57,7 @@ def check_images(files: list[Path], errors: list[str]) -> None:
         for ref in IMAGE_RE.findall(text):
             if ref.startswith(("http://", "https://")):
                 continue
-            target = (path.parent / ref).resolve()
+            target = (MANUAL / ref).resolve()
             if not target.exists():
                 errors.append(f"{path.name}: imagen ausente «{ref}»")
 
@@ -74,9 +71,9 @@ def check_placeholders(files: list[Path], errors: list[str]) -> None:
 
 def check_facts(files: list[Path], errors: list[str]) -> None:
     corpus = "\n".join(p.read_text(encoding="utf-8") for p in files)
-    for literal, label in FACTS.items():
-        if literal not in corpus:
-            errors.append(f"falta la cifra canónica «{literal}» ({label})")
+    for label, variants in FACTS.items():
+        if not any(literal in corpus for literal in variants):
+            errors.append(f"falta la cifra canónica de {label} ({variants[0]})")
 
 
 def check_links(files: list[Path], errors: list[str]) -> None:
@@ -91,6 +88,8 @@ def check_links(files: list[Path], errors: list[str]) -> None:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--facts", action="store_true")
     parser.add_argument("--links", action="store_true")

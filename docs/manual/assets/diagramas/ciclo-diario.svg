@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 430" width="900" height="430" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6a6480"/>
+    </marker>
+  </defs>
+  <rect width="900" height="430" fill="#ffffff"/>
+  <g font-size="12.5" fill="#15151a">
+    <rect x="20" y="30" width="190" height="64" rx="8" fill="#efeafd" stroke="#7c5cff" stroke-width="1.5"/>
+    <text x="115" y="54" text-anchor="middle" font-weight="600">1. Sincroniza</text>
+    <text x="115" y="73" text-anchor="middle" font-size="11" fill="#4b4b5a">barras y noticias</text>
+
+    <rect x="245" y="30" width="190" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="340" y="54" text-anchor="middle" font-weight="600">2. Valida frescura</text>
+    <text x="340" y="73" text-anchor="middle" font-size="11" fill="#4b4b5a">si es viejo, no recomienda</text>
+
+    <rect x="470" y="30" width="190" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="565" y="54" text-anchor="middle" font-weight="600">3. Elige símbolos</text>
+    <text x="565" y="73" text-anchor="middle" font-size="11" fill="#4b4b5a">5 por ciclo, rotación</text>
+
+    <rect x="695" y="30" width="185" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="787" y="54" text-anchor="middle" font-weight="600">4. Analiza</text>
+    <text x="787" y="73" text-anchor="middle" font-size="11" fill="#4b4b5a">técnico, noticias, visión</text>
+
+    <rect x="695" y="160" width="185" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="787" y="184" text-anchor="middle" font-weight="600">5. Sintetiza tesis</text>
+    <text x="787" y="203" text-anchor="middle" font-size="11" fill="#4b4b5a">acción, stop, objetivo</text>
+
+    <rect x="470" y="160" width="190" height="64" rx="8" fill="#fff4e0" stroke="#d9902c" stroke-width="1.4"/>
+    <text x="565" y="184" text-anchor="middle" font-weight="600">6. Gate</text>
+    <text x="565" y="203" text-anchor="middle" font-size="11" fill="#6a5220">evidencia + backtest</text>
+
+    <rect x="245" y="160" width="190" height="64" rx="8" fill="#e9f7ee" stroke="#2f9e5a" stroke-width="1.4"/>
+    <text x="340" y="184" text-anchor="middle" font-weight="600">7. Señal</text>
+    <text x="340" y="203" text-anchor="middle" font-size="11" fill="#3d6b4f">si es compra aprobada</text>
+
+    <rect x="20" y="160" width="190" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="115" y="184" text-anchor="middle" font-weight="600">8. Cartera paper</text>
+    <text x="115" y="203" text-anchor="middle" font-size="11" fill="#4b4b5a">marca stops y objetivos</text>
+
+    <rect x="245" y="290" width="190" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="340" y="314" text-anchor="middle" font-weight="600">9. Snapshot</text>
+    <text x="340" y="333" text-anchor="middle" font-size="11" fill="#4b4b5a">equity del día</text>
+
+    <rect x="470" y="290" width="190" height="64" rx="8" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="565" y="314" text-anchor="middle" font-weight="600">10. Reporte</text>
+    <text x="565" y="333" text-anchor="middle" font-size="11" fill="#4b4b5a">diario y semanal (vie)</text>
+
+    <g stroke="#6a6480" stroke-width="1.4" fill="none">
+      <line x1="210" y1="62" x2="243" y2="62" marker-end="url(#b)"/>
+      <line x1="435" y1="62" x2="468" y2="62" marker-end="url(#b)"/>
+      <line x1="660" y1="62" x2="693" y2="62" marker-end="url(#b)"/>
+      <line x1="787" y1="94" x2="787" y2="158" marker-end="url(#b)"/>
+      <line x1="695" y1="192" x2="662" y2="192" marker-end="url(#b)"/>
+      <line x1="470" y1="192" x2="437" y2="192" marker-end="url(#b)"/>
+      <line x1="245" y1="192" x2="212" y2="192" marker-end="url(#b)"/>
+      <line x1="115" y1="224" x2="115" y2="286" marker-end="url(#b)"/>
+      <line x1="115" y1="322" x2="340" y2="322" marker-end="url(#b)"/>
+      <line x1="435" y1="322" x2="468" y2="322" marker-end="url(#b)"/>
+    </g>
+    <text x="450" y="398" text-anchor="middle" font-size="11" fill="#6a6480">Lunes a viernes, 18:15 en America/Santo_Domingo. Un ciclo a la vez.</text>
+  </g>
+</svg>

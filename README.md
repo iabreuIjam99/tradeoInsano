@@ -11,6 +11,14 @@ principal son **simulados**, y así se etiqueta en el panel, los reportes y
 Telegram. La **cartera real** es un registro manual de **solo lectura**: sirve
 para contexto y avisos, pero no se opera desde la app.
 
+## Manual de uso y operación
+
+Para leer sin tecnicismos: **`docs/manual/dist/tradeoinsano-manual.pdf`** (53
+páginas). Cubre el uso del panel, cómo convertir una señal en una orden real y
+cómo mantener la instalación. Se compila desde `docs/manual/` con
+`.\docs\manual\build.ps1`.
+
+
 ## Qué incluye
 
 | Fase | Entrega |

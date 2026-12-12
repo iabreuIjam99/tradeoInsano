@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 430" width="900" height="430" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6a6480"/>
+    </marker>
+  </defs>
+  <rect width="900" height="430" fill="#ffffff"/>
+  <g fill="#15151a" font-size="12.5">
+    <text x="150" y="28" text-anchor="middle" font-size="12" font-weight="600" fill="#6a6480">DATOS</text>
+    <text x="450" y="28" text-anchor="middle" font-size="12" font-weight="600" fill="#6a6480">ANÁLISIS</text>
+    <text x="750" y="28" text-anchor="middle" font-size="12" font-weight="600" fill="#6a6480">DECISIÓN Y REGISTRO</text>
+
+    <rect x="40" y="50" width="220" height="50" rx="7" fill="#efeafd" stroke="#7c5cff" stroke-width="1.4"/>
+    <text x="150" y="79" text-anchor="middle" font-weight="600">Mercado</text>
+    <text x="150" y="122" text-anchor="middle" font-size="11" fill="#4b4b5a">precios, velas, noticias</text>
+
+    <rect x="40" y="140" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="150" y="169" text-anchor="middle">Watchlist y sincronización</text>
+
+    <rect x="40" y="230" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="150" y="259" text-anchor="middle">Configuración</text>
+    <text x="150" y="302" text-anchor="middle" font-size="11" fill="#4b4b5a">LLM, Telegram, visión</text>
+
+    <rect x="340" y="50" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="450" y="79" text-anchor="middle" font-weight="600">Misión</text>
+    <text x="450" y="122" text-anchor="middle" font-size="11" fill="#4b4b5a">límites y universo</text>
+
+    <rect x="340" y="140" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="450" y="169" text-anchor="middle">Mesa y Análisis manual</text>
+
+    <rect x="340" y="230" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="450" y="259" text-anchor="middle">Backtest</text>
+    <text x="450" y="302" text-anchor="middle" font-size="11" fill="#4b4b5a">la prueba que exige el gate</text>
+
+    <rect x="640" y="50" width="220" height="50" rx="7" fill="#e9f7ee" stroke="#2f9e5a" stroke-width="1.4"/>
+    <text x="750" y="79" text-anchor="middle" font-weight="600">Tesis</text>
+    <text x="750" y="122" text-anchor="middle" font-size="11" fill="#3d6b4f">gate, evidencia, señal</text>
+
+    <rect x="640" y="140" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="750" y="169" text-anchor="middle">Alertas</text>
+
+    <rect x="640" y="230" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="750" y="259" text-anchor="middle">Portafolio paper y real</text>
+
+    <rect x="640" y="320" width="220" height="50" rx="7" fill="#f6f5fb" stroke="#b8b2d6" stroke-width="1.2"/>
+    <text x="750" y="349" text-anchor="middle">Reportes</text>
+
+    <g stroke="#6a6480" stroke-width="1.4" fill="none">
+      <line x1="260" y1="75" x2="338" y2="75" marker-end="url(#c)"/>
+      <line x1="560" y1="75" x2="638" y2="75" marker-end="url(#c)"/>
+      <line x1="560" y1="255" x2="638" y2="255" marker-end="url(#c)"/>
+      <line x1="560" y1="165" x2="638" y2="165" marker-end="url(#c)"/>
+      <line x1="750" y1="100" x2="750" y2="138" marker-end="url(#c)"/>
+      <line x1="750" y1="190" x2="750" y2="228" marker-end="url(#c)"/>
+      <line x1="750" y1="280" x2="750" y2="318" marker-end="url(#c)"/>
+      <line x1="150" y1="100" x2="150" y2="138" marker-end="url(#c)"/>
+      <line x1="450" y1="100" x2="450" y2="138" marker-end="url(#c)"/>
+      <line x1="450" y1="190" x2="450" y2="228" marker-end="url(#c)"/>
+    </g>
+    <text x="450" y="410" text-anchor="middle" font-size="11" fill="#6a6480">Cada pantalla lee o escribe la misma base local; ninguna envía órdenes.</text>
+  </g>
+</svg>

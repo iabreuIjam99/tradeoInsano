@@ -16,11 +16,13 @@ son de ejemplo.
 | `portfolio-real.png` | `/portfolio` · Real | Registro real de solo lectura con avisos |
 | `tesis-grafo.png` | `/tesis` | Grafo misión → tesis → evidencia → señal → posición → resultado |
 | `tesis-detalle.png` | `/tesis` detalle | Gate, backtest, evidencia, señal, posición y resultado |
+| `tesis-detalle-2.png` | `/tesis` detalle | Evidencia, señal y posición paper |
 | `mercado.png` | `/market` | Watchlist con precio, RSI y tendencia |
 | `mercado-detalle.png` | `/market/META` | Velas, indicadores, noticias y frescura |
 | `mercado-grafo.png` | `/market/graph` | Grafo instrumento → sector → correlaciones |
 | `backtest.png` | `/backtest` | Formulario e historial de ejecuciones |
-| `backtest-detalle.png` | `/backtest` detalle | Métricas, folds OOS, benchmark y curva |
+| `backtest-detalle.png` | `/backtest` detalle | Métricas y comparación contra SPY |
+| `backtest-detalle-2.png` | `/backtest` detalle | Folds walk-forward y curva de equity |
 | `alertas.png` | `/alerts` | Bandeja y preferencias de alertas |
 | `reportes.png` | `/reports` | Generador, historial y exportación CSV |
 | `reporte-detalle.png` | `/reports` detalle | Reporte semanal con SPY y alpha |

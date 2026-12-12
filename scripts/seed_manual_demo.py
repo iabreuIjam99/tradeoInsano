@@ -21,7 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -737,17 +737,23 @@ def _seed_vision_observations(db) -> None:
         (
             "META",
             "demo-observation-meta",
-            "Ruptura alcista con volumen; estructura de máximos crecientes "
-            "sobre las medias de 20 y 50 sesiones.",
-            "El gráfico muestra un canal ascendente desde noviembre, con dos "
-            "retrocesos comprados en la zona de 640-650.",
+            (
+                "Ruptura alcista con volumen; estructura de máximos crecientes "
+                "sobre las medias de 20 y 50 sesiones."
+            ),
+            (
+                "El gráfico muestra un canal ascendente desde noviembre, con dos "
+                "retrocesos comprados en la zona de 640-650."
+            ),
         ),
         (
             "NVDA",
             "demo-observation-nvda",
             "Corrección en curso dentro de una tendencia mayor intacta.",
-            "El precio pierde la media de 50 sesiones pero mantiene la de 200; "
-            "el volumen del rebote es bajo.",
+            (
+                "El precio pierde la media de 50 sesiones pero mantiene la de 200; "
+                "el volumen del rebote es bajo."
+            ),
         ),
     ]
     for symbol, image_hash, summary, observation in rows:

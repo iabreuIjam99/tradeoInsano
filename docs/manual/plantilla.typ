@@ -13,7 +13,7 @@
   margin: (x: 21mm, y: 22mm),
   numbering: none,
 )
-#set text(font: ("Georgia", "Cambria"), size: 10.5pt, fill: ink, lang: "es", region: "DO")
+#set text(font: ("Georgia", "Cambria"), size: 10.5pt, fill: ink, lang: "es", region: "DO", hyphenate: false)
 #set par(justify: true, leading: 0.74em, spacing: 1.08em)
 #set list(indent: 1.1em, body-indent: 0.45em)
 #set enum(indent: 1.1em, body-indent: 0.45em)
@@ -46,7 +46,7 @@
 ])
 
 // ---------- Índice ----------
-#outline(title: [Índice], depth: 2, indent: 1.1em)
+#outline(title: [Índice], depth: 1, indent: 0.6em)
 #pagebreak()
 
 // ---------- Títulos ----------
@@ -93,6 +93,7 @@
 #show figure.where(kind: table): it => align(left)[
   #block(above: 9pt, below: 11pt)[
     #set text(size: 8.7pt, font: "Segoe UI")
+    #set par(justify: false)
     #set table(fill: (x, y) => if y == 0 { rgb("#f1edfd") } else { none })
     #it
   ]
