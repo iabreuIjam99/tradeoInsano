@@ -501,20 +501,24 @@ def run_daily_cycle(
     notifier=_UNSET,
     vision=None,
 ) -> dict:
-    """Run the daily cycle under the cross-process ``cycle`` lock.
+    """Run the daily cycle under the shared ``state`` and ``cycle`` locks.
 
-    Raises :class:`LockBusy` when another process (API or CLI) already holds
-    the cycle lock; the intra-process ``cycle_lock`` still serialises threads.
+    ``state`` serialises every top-level portfolio mutation (cycle, reset and
+    reports) across processes; ``cycle`` keeps the existing 409 semantics for
+    concurrent cycles. Raises :class:`LockBusy` when another process (API or
+    CLI) already holds either lock; the intra-process ``cycle_lock`` still
+    serialises threads.
     """
-    with locks.file_lock("cycle", timeout=0.0):
-        return _run_cycle(
-            db,
-            actor=actor,
-            trigger=trigger,
-            llm=llm,
-            notifier=notifier,
-            vision=vision,
-        )
+    with locks.file_lock("state", timeout=0.0):
+        with locks.file_lock("cycle", timeout=0.0):
+            return _run_cycle(
+                db,
+                actor=actor,
+                trigger=trigger,
+                llm=llm,
+                notifier=notifier,
+                vision=vision,
+            )
 
 
 def _run_cycle(

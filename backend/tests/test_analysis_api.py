@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, timedelta
 
-from app.api.analysis import get_llm
+from app.api.analysis import get_llm, get_notifier
 from app.llm.client import LLMError, LLMNotConfigured, LLMResult
 from app.models.audit import AuditEvent
 from app.models.backtest import BacktestRun
 from app.models.bar import Bar
 from app.models.instrument import Instrument
 from app.models.news import NewsItem
+from app.models.notification import Notification
+from app.models.paper import PaperPosition
+from app.models.signal import Signal
 from app.models.thesis import Thesis
 from app.services.secrets_store import SecretsStore
 
@@ -67,6 +70,17 @@ class FakeLLM:
     def __exit__(self, exc_type, exc, traceback):
         self.closed = True
         return False
+
+
+class FakeNotifier:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send(self, text: str) -> None:
+        self.sent.append(text)
+
+    def close(self) -> None:
+        pass
 
 
 def auth_headers(client) -> dict:
@@ -354,6 +368,69 @@ def test_run_explicit_valid_backtest(client, db):
     body = response.json()
     assert body["gate_status"] == "approved"
     assert body["backtest_run_id"] == backtest.id
+
+
+def test_cached_run_does_not_reprocess_thesis(client, db):
+    headers = auth_headers(client)
+    seed_market(db)
+    seed_backtest(db)
+    SecretsStore(db).set("llm.api_key", "sk-canary")
+    fake = valid_fake()
+    override_llm(client, fake)
+    notifier = FakeNotifier()
+    client.app.dependency_overrides[get_notifier] = lambda: notifier
+    payload = {"symbol": "AAPL"}
+
+    first = client.post(
+        "/api/analysis/run", headers=headers, json=payload
+    )
+    assert first.status_code == 200
+    body = first.json()
+    assert body["cached"] is False
+    assert body["gate_status"] == "approved"
+    assert body["signal"] is not None
+    assert body["position"] is not None
+    assert len(body["notifications"]) == 2
+    assert len(notifier.sent) == 1
+    signal_id = body["signal"]["id"]
+    position_id = body["position"]["id"]
+
+    counts = (
+        db.query(Signal).count(),
+        db.query(PaperPosition).count(),
+        db.query(Notification).count(),
+    )
+
+    second = client.post(
+        "/api/analysis/run", headers=headers, json=payload
+    )
+    assert second.status_code == 200
+    cached = second.json()
+    assert cached["cached"] is True
+    assert cached["id"] == body["id"]
+    assert cached["signal"] is not None
+    assert cached["signal"]["id"] == signal_id
+    assert cached["position"] is not None
+    assert cached["position"]["id"] == position_id
+    assert cached["notifications"] == []
+
+    # No extra LLM calls, notifications, signals or positions.
+    assert len(fake.calls) == 3
+    assert len(notifier.sent) == 1
+    assert (
+        db.query(Signal).count(),
+        db.query(PaperPosition).count(),
+        db.query(Notification).count(),
+    ) == counts
+
+    actions = [
+        row.action
+        for row in db.query(AuditEvent)
+        .filter(AuditEvent.action.in_(["analysis.run", "signal.created"]))
+        .all()
+    ]
+    assert actions.count("analysis.run") == 2
+    assert actions.count("signal.created") == 1
 
 
 def test_theses_alias_matches_analysis_routes(client, db):

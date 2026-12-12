@@ -292,21 +292,22 @@ def generate_report(
     send: bool = False,
     notifier=None,
 ) -> Report:
-    """Generate (or return) a report under the cross-process lock.
+    """Generate (or return) a report under the shared ``state``/``reports`` locks.
 
     Raises :class:`LockBusy` when another process is already generating
     reports; existing reports remain immutable and are returned unchanged.
     """
     if kind not in _KINDS:
         raise ValueError("kind must be 'daily' or 'weekly'")
-    with locks.file_lock("reports", timeout=0.0):
-        return _generate_report_locked(
-            db,
-            kind,
-            as_of=as_of,
-            send=send,
-            notifier=notifier,
-        )
+    with locks.file_lock("state", timeout=0.0):
+        with locks.file_lock("reports", timeout=0.0):
+            return _generate_report_locked(
+                db,
+                kind,
+                as_of=as_of,
+                send=send,
+                notifier=notifier,
+            )
 
 
 def _generate_report_locked(
@@ -331,9 +332,14 @@ def _generate_report_locked(
         existing._was_created = False
         return existing
 
-    end_snapshot = snapshot_equity(db, as_of=end)
+    expected_equity_start_date = previous_business_day(start)
+    expected_equity_end_date = end
+    # Read the nominal business-day snapshots, not calendar neighbours: a
+    # weekend snapshot must never shadow the Friday baseline of a Monday
+    # report (and vice versa).
+    end_snapshot = snapshot_equity(db, as_of=expected_equity_end_date)
     start_snapshot = snapshot_equity(
-        db, as_of=start - timedelta(days=1)
+        db, as_of=expected_equity_start_date
     )
     equity_start_date = (
         start_snapshot.date if start_snapshot is not None else None
@@ -378,8 +384,6 @@ def _generate_report_locked(
         if equity_end_date is not None
         else None
     )
-    expected_equity_start_date = previous_business_day(start)
-    expected_equity_end_date = end
     provisional = (
         equity_start_date != expected_equity_start_date
         or equity_end_date != expected_equity_end_date

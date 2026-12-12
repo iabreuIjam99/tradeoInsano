@@ -414,10 +414,19 @@ def run_analysis_endpoint(
         row = db.get(Thesis, result.thesis_id)
         if row is None:
             raise HTTPException(status_code=502, detail="Analysis failed")
-        processed = process_thesis(db, row, notifier=notifier)
-        signal = processed["signal"]
-        position = processed["position"]
-        notifications = processed["notifications"]
+        if result.cached:
+            # The first run already processed this thesis. Reprocessing it
+            # would open a paper position at a stale reference close (or send
+            # a fresh alert after the original position closed), so only read
+            # back the persisted signal/position for the response.
+            signal = _latest_signal(db, row.id)
+            position = _latest_position(db, row.id)
+            notifications = []
+        else:
+            processed = process_thesis(db, row, notifier=notifier)
+            signal = processed["signal"]
+            position = processed["position"]
+            notifications = processed["notifications"]
 
         detail = _detail(row)
         detail["cached"] = result.cached
@@ -442,7 +451,7 @@ def run_analysis_endpoint(
                 "signal_id": signal.id if signal is not None else None,
             },
         )
-        if signal is not None:
+        if signal is not None and not result.cached:
             record_audit(
                 db,
                 actor=h.username,

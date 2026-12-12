@@ -424,13 +424,18 @@ def observe_chart(
     *,
     settings: dict | None = None,
     image: bytes | None = None,
+    indicators: dict | None = None,
+    as_of: str | None = None,
 ) -> dict:
     """Observe one chart image, with cache and sanitized failures.
 
     A caller-supplied ``client`` implies enough configuration to call the
-    provider (``vision_client_from_settings`` or a test fake). Returns a dict
-    with ``status`` (ok|cached|skipped|failed) and never raises for provider,
-    parse or persistence errors.
+    provider (``vision_client_from_settings`` or a test fake). ``image`` may
+    be supplied together with the ``indicators``/``as_of`` already computed by
+    the caller (``VisionSession``); when it is omitted the chart, indicators
+    and last bar date are built from stored bars. Returns a dict with
+    ``status`` (ok|cached|skipped|failed) and never raises for provider, parse
+    or persistence errors.
     """
     normalized = str(symbol or "").strip().upper()
     merged = _merge_settings(db, settings)
@@ -449,17 +454,23 @@ def observe_chart(
             "symbol": normalized,
         }
 
-    indicators: dict = {}
     if image is None:
-        image, indicators, as_of = _build_image(db, normalized)
+        image, built_indicators, built_as_of = _build_image(db, normalized)
         if image is None:
             return {
                 "status": "skipped",
                 "reason": "no_data",
                 "symbol": normalized,
             }
+        if indicators is None:
+            indicators = built_indicators
+        if as_of is None:
+            as_of = built_as_of
     else:
-        as_of = _last_bar_date(db, normalized)
+        if indicators is None:
+            indicators = {}
+        if as_of is None:
+            as_of = _last_bar_date(db, normalized)
 
     image_hash = hashlib.sha256(image).hexdigest()
     cached = _cache_get(
@@ -705,7 +716,7 @@ class VisionSession:
                 settings=self._settings,
             )
 
-        image, _indicators, as_of = _build_image(db, normalized)
+        image, indicators, as_of = _build_image(db, normalized)
         if image is None or as_of is None:
             self._stats["skipped"] += 1
             return {
@@ -732,6 +743,8 @@ class VisionSession:
                 self._client,
                 settings=self._settings,
                 image=image,
+                indicators=indicators,
+                as_of=as_of,
             )
             self._stats["cached"] += 1
             return self._sanitize_result(result)
@@ -752,6 +765,8 @@ class VisionSession:
             self._client,
             settings=self._settings,
             image=image,
+            indicators=indicators,
+            as_of=as_of,
         )
         if result["status"] == "failed":
             self._stats["failed"] += 1

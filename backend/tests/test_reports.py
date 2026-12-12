@@ -398,6 +398,30 @@ def test_monday_daily_uses_previous_friday_baseline(client, db_session):
     assert "Reporte provisional" not in report.body_text
 
 
+def test_monday_ignores_weekend_snapshot_for_baseline(
+    client, db_session
+):
+    friday = date(2025, 1, 3)
+    saturday = date(2025, 1, 4)
+    monday = date(2025, 1, 6)
+    add_snapshot(db_session, friday, 10_000.0)
+    add_snapshot(db_session, saturday, 9_900.0)
+    add_snapshot(db_session, monday, 10_100.0)
+    add_bar(db_session, "SPY", friday, 100.0)
+    add_bar(db_session, "SPY", monday, 101.0)
+
+    report = generate_report(db_session, "daily", as_of=monday)
+    summary = json.loads(report.summary_json)
+
+    assert summary["expected_equity_start_date"] == friday.isoformat()
+    assert summary["equity_start_date"] == friday.isoformat()
+    assert summary["equity_start"] == pytest.approx(10_000.0)
+    assert summary["provisional"] is False
+    assert summary["provisional_reason"] is None
+    assert summary["alpha_pct"] == pytest.approx(0.0)
+    assert "Reporte provisional" not in report.body_text
+
+
 def test_tuesday_after_missing_monday_snapshot_is_provisional(
     client, db_session
 ):

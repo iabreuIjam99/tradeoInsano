@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from threading import Event, Thread
 
 import pytest
 
@@ -183,6 +184,69 @@ def test_file_lock_rejects_invalid_timeout(tmp_path, monkeypatch, timeout):
             pass
 
 
+def test_nested_same_name_lock_is_reentrant(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    with file_lock("state"):
+        with file_lock("state"):
+            inside = _run_script(tmp_path, _TRY_SCRIPT, "state", "0")
+            assert inside.stdout.split()[0] == "busy"
+        still_busy = _run_script(tmp_path, _TRY_SCRIPT, "state", "0")
+        assert still_busy.stdout.split()[0] == "busy"
+
+    after = _run_script(tmp_path, _TRY_SCRIPT, "state", "0")
+    assert after.stdout.strip() == "acquired"
+
+
+def test_nested_different_names_release_independently(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    with file_lock("state"):
+        with file_lock("reports"):
+            inside = _run_script(tmp_path, _TRY_SCRIPT, "reports", "0")
+            assert inside.stdout.split()[0] == "busy"
+        # ``reports`` is free again while ``state`` stays held.
+        reports = _run_script(tmp_path, _TRY_SCRIPT, "reports", "0")
+        assert reports.stdout.strip() == "acquired"
+        state = _run_script(tmp_path, _TRY_SCRIPT, "state", "0")
+        assert state.stdout.split()[0] == "busy"
+
+
+def test_process_lock_serialises_names_across_threads(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    held = Event()
+    started = Event()
+    acquired = Event()
+    release = Event()
+    order: list[str] = []
+
+    def holder() -> None:
+        with file_lock("state"):
+            order.append("holder")
+            held.set()
+            release.wait(timeout=10)
+
+    def waiter() -> None:
+        started.set()
+        with file_lock("reports"):
+            acquired.set()
+            order.append("waiter")
+
+    first = Thread(target=holder)
+    second = Thread(target=waiter)
+    first.start()
+    assert held.wait(timeout=5)
+    second.start()
+    assert started.wait(timeout=5)
+    # The other thread must wait even for a *different* name.
+    assert acquired.wait(timeout=0.2) is False
+    release.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert order == ["holder", "waiter"]
+
+
 # --- services ------------------------------------------------------------
 
 
@@ -191,6 +255,23 @@ def test_cycle_lock_held_by_another_process(tmp_path, monkeypatch, db_session):
     child = _spawn_holder(tmp_path, "cycle")
     try:
         assert child.stdout.readline().strip() == "locked"
+        with pytest.raises(LockBusy):
+            run_daily_cycle(db_session)
+    finally:
+        _finish(child)
+
+
+def test_state_lock_blocks_reset_report_and_cycle(
+    tmp_path, monkeypatch, db_session
+):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    child = _spawn_holder(tmp_path, "state")
+    try:
+        assert child.stdout.readline().strip() == "locked"
+        with pytest.raises(LockBusy):
+            reset_portfolio(db_session, 1_000.0)
+        with pytest.raises(LockBusy):
+            generate_report(db_session, "daily")
         with pytest.raises(LockBusy):
             run_daily_cycle(db_session)
     finally:

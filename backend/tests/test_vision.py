@@ -782,6 +782,29 @@ def test_vision_session_cache_does_not_consume_cap(db_session):
     assert fake.closed is False
 
 
+def test_vision_session_prompt_includes_indicators(db_session):
+    seed_bars(db_session, "AAPL", days=60)
+    fake = FakeVisionClient()
+
+    with VisionSession(db_session, client=fake, settings=SETTINGS) as session:
+        result = session.observe(db_session, "AAPL")
+
+    assert result["status"] == "ok"
+    assert fake.calls == 1
+    user_content = fake.messages[0][1]["content"]
+    prompt = next(
+        part["text"]
+        for part in user_content
+        if isinstance(part, dict) and part.get("type") == "text"
+    )
+    # The session supplies the image, so it must also forward the indicators
+    # it already computed instead of sending an empty ``{}``.
+    assert "Indicadores: {}" not in prompt
+    assert '"rsi14": 100.0' in prompt
+    assert '"trend": "unknown"' in prompt
+    assert "Última vela: 2025-03-01" in prompt
+
+
 def test_vision_session_unconfigured_reports_skipped(db_session):
     session = VisionSession(db_session)
     result = session.observe(db_session, "AAPL")
