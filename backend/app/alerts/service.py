@@ -454,20 +454,33 @@ def notify_signal(
 
 @_with_lock(_NOTIFY_LOCK)
 def retry_pending_notifications(db, notifier=None) -> list[Notification]:
-    """Retry signal Telegram rows left ``pending``/``failed``.
+    """Retry signal notifications left ``pending``/``failed``.
 
-    Report notifications (``report:*``) are intentionally excluded: an old
-    report must never be re-sent by the cycle retry.
+    Telegram rows are retried externally. In-app rows only need their status
+    reconciled to ``sent`` (there is no external delivery). Report
+    notifications (``report:*``) are intentionally excluded: an old report
+    must never be re-sent by the cycle retry.
     """
-    if notifier is None:
-        return []
     if not get_alert_settings(db)["enabled"]:
         return []
-    rows = (
+    telegram_rows = []
+    if notifier is not None:
+        telegram_rows = (
+            db.query(Notification)
+            .filter(
+                Notification.channel == "telegram",
+                Notification.status.in_(("pending", "failed")),
+                Notification.signal_id > 0,
+                ~Notification.dedupe_key.like("report:%"),
+            )
+            .order_by(Notification.created_at.asc(), Notification.id.asc())
+            .all()
+        )
+    inapp_rows = (
         db.query(Notification)
         .filter(
-            Notification.channel == "telegram",
-            Notification.status.in_(("pending", "failed")),
+            Notification.channel == "inapp",
+            Notification.status == "pending",
             Notification.signal_id > 0,
             ~Notification.dedupe_key.like("report:%"),
         )
@@ -475,7 +488,7 @@ def retry_pending_notifications(db, notifier=None) -> list[Notification]:
         .all()
     )
     retried: list[Notification] = []
-    for row in rows:
+    for row in telegram_rows:
         try:
             notifier.send(row.body)
         except Exception:
@@ -483,6 +496,9 @@ def retry_pending_notifications(db, notifier=None) -> list[Notification]:
             row.status = "failed"
         else:
             row.status = "sent"
+        retried.append(row)
+    for row in inapp_rows:
+        row.status = "sent"
         retried.append(row)
     if retried:
         db.commit()
@@ -494,8 +510,8 @@ def process_thesis(
 ) -> dict:
     """Create signal, open the paper position and notify.
 
-    ``prices`` is accepted for API-cycle compatibility; this task sizes from
-    entry prices and does not mark to market here.
+    The position uses ``signal.size_qty`` (already sized mark-to-market by
+    ``create_signal``); ``prices`` is accepted for API-cycle compatibility.
     """
     signal = create_signal(db, thesis)
     if signal is None:
@@ -513,6 +529,7 @@ def process_thesis(
         target=signal.target,
         thesis_id=thesis.id,
         signal_id=signal.id,
+        quantity=signal.size_qty,
     )
     if position is None:
         db.delete(signal)
@@ -522,8 +539,12 @@ def process_thesis(
             "position": None,
             "notifications": [],
         }
-    signal.size_qty = position.quantity
-    signal.risk_dollars = position.quantity * (
+    # The explicit quantity is authoritative. open_position can only reduce it
+    # for cash/position-cap limits; reconcile the signal in that case instead
+    # of silently replacing it with a cost-based recomputation.
+    if position.quantity != signal.size_qty:
+        signal.size_qty = position.quantity
+    signal.risk_dollars = signal.size_qty * (
         signal.entry - signal.stop
     )
     db.commit()

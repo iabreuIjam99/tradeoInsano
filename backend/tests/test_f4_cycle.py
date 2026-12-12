@@ -166,17 +166,15 @@ def test_cycle_closes_stop_and_prevents_duplicate_signal(
         thesis_id=99,
     )
     assert opened is not None
-    db_session.add(
-        Bar(
-            symbol="AAPL",
-            date=date.today() + timedelta(days=1),
-            open=98.0,
-            high=98.0,
-            low=98.0,
-            close=98.0,
-            volume=1_000,
-        )
+    bar = (
+        db_session.query(Bar)
+        .filter(Bar.symbol == "AAPL", Bar.date == date.today())
+        .one()
     )
+    bar.open = 98.0
+    bar.high = 98.0
+    bar.low = 98.0
+    bar.close = 98.0
     db_session.commit()
 
     fake = CycleFakeLLM()

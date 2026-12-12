@@ -556,7 +556,45 @@ def test_retry_pending_notifications_skips_reports(db_session):
     assert report_row.status == "pending"
 
 
-def test_retry_pending_without_notifier_is_noop(db_session):
+def test_retry_pending_marks_inapp_sent_without_sending(db_session):
+    db_session.add_all(
+        [
+            Notification(
+                signal_id=1,
+                channel="inapp",
+                title="orphan",
+                body="orphan",
+                dedupe_key="inapp:orphan",
+                status="pending",
+            ),
+            Notification(
+                signal_id=0,
+                channel="inapp",
+                title="old report",
+                body="old report",
+                dedupe_key="report:inapp:daily:2025-01-01",
+                status="pending",
+            ),
+        ]
+    )
+    db_session.commit()
+    notifier = FakeNotifier()
+
+    retried = retry_pending_notifications(db_session, notifier)
+
+    assert len(retried) == 1
+    assert retried[0].channel == "inapp"
+    assert retried[0].status == "sent"
+    assert notifier.sent == []
+    report_row = (
+        db_session.query(Notification)
+        .filter(Notification.dedupe_key.like("report:%"))
+        .one()
+    )
+    assert report_row.status == "pending"
+
+
+def test_retry_pending_without_notifier_leaves_telegram(db_session):
     thesis = add_thesis(db_session)
     signal = create_signal(
         db_session, thesis, today=date(2025, 1, 2)
@@ -692,6 +730,56 @@ def test_process_reconciles_signal_with_position(db_session):
     assert result["signal"].size_qty == pytest.approx(1.0)
     assert result["signal"].risk_dollars == pytest.approx(10.0)
     assert "riesgo $10.00" in notifier.sent[0]
+
+
+def test_process_thesis_uses_m2m_signal_quantity(db_session):
+    store = SecretsStore(db_session)
+    store.set("portfolio.initial_cash", "10000")
+    store.set("portfolio.risk_per_trade_pct", "0.01")
+    store.set("portfolio.max_position_pct", "0.25")
+    store.set("portfolio.max_positions", "5")
+    store.set("portfolio.max_daily_loss_pct", "0.9")
+    get_account(db_session)
+    losing = open_position(
+        db_session,
+        symbol="MSFT",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=99,
+        quantity=20.0,
+    )
+    assert losing is not None
+    db_session.add(
+        Bar(
+            symbol="MSFT",
+            date=today_local(),
+            open=50.0,
+            high=50.0,
+            low=50.0,
+            close=50.0,
+            volume=1_000,
+        )
+    )
+    db_session.commit()
+    thesis = add_thesis(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=95.0,
+        target=120.0,
+        reference_close=100.0,
+    )
+
+    result = process_thesis(db_session, thesis)
+
+    assert result["signal"] is not None
+    assert result["position"] is not None
+    # M2M equity is 8_000 cash + 20 * 50 = 9_000. Risk sizing: 90 / 5 = 18.
+    # A cost-based recomputation would produce 20 and must not be used.
+    assert result["signal"].size_qty == pytest.approx(18.0)
+    assert result["position"].quantity == pytest.approx(18.0)
+    assert result["position"].signal_id == result["signal"].id
 
 
 def test_process_deletes_signal_if_position_not_opened(

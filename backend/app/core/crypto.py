@@ -28,7 +28,7 @@ def harden_key_permissions(path: Path, *, is_dir: bool = False) -> None:
         grant += "(OI)(CI)"
     grant += "(R,W)"
     try:
-        subprocess.run(
+        completed = subprocess.run(
             [
                 "icacls",
                 str(path),
@@ -42,6 +42,14 @@ def harden_key_permissions(path: Path, *, is_dir: bool = False) -> None:
         )
     except OSError:
         logger.warning("Could not harden key permissions for %s", path)
+        return
+    returncode = getattr(completed, "returncode", 0)
+    if returncode != 0:
+        logger.warning(
+            "icacls could not harden key permissions for %s (rc=%s)",
+            path,
+            returncode,
+        )
 
 
 def _get_key() -> bytes:

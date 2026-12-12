@@ -186,6 +186,68 @@ def test_open_position_updates_cash_and_rejects_duplicate(db_session):
     assert get_account(db_session).cash == pytest.approx(9_000.0)
 
 
+def test_open_position_uses_explicit_quantity(db_session):
+    position = open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        quantity=4.5,
+    )
+
+    assert position is not None
+    assert position.quantity == pytest.approx(4.5)
+    assert get_account(db_session).cash == pytest.approx(9_550.0)
+
+
+def test_open_position_validates_explicit_quantity(db_session):
+    base = {
+        "symbol": "AAPL",
+        "entry": 100.0,
+        "stop": 90.0,
+        "target": 120.0,
+        "thesis_id": 1,
+    }
+
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        assert open_position(db_session, quantity=bad, **base) is None
+
+    # Default max_position_pct is 0.25 of 10_000 => 2_500; 30 * 100 = 3_000.
+    assert open_position(db_session, quantity=30.0, **base) is None
+
+    account = get_account(db_session)
+    account.cash = 500.0
+    db_session.commit()
+    assert open_position(db_session, quantity=10.0, **base) is None
+
+
+def test_open_position_explicit_quantity_respects_max_positions(
+    db_session,
+):
+    for index, symbol in enumerate(["A", "B", "C", "D", "E"]):
+        assert open_position(
+            db_session,
+            symbol=symbol,
+            entry=100.0,
+            stop=90.0,
+            target=120.0,
+            thesis_id=index,
+            quantity=1.0,
+        ) is not None
+
+    assert open_position(
+        db_session,
+        symbol="F",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=6,
+        quantity=1.0,
+    ) is None
+
+
 def test_open_position_uses_local_today(db_session, monkeypatch):
     monkeypatch.setattr(
         "app.portfolio.service.today_local",
@@ -299,6 +361,38 @@ def test_mark_and_close_uses_bar_date_and_ignores_stale_or_zero(
     assert len(closed) == 1
     assert closed[0].exit_date == today - timedelta(days=1)
     assert closed[0].exit_price == pytest.approx(85.0)
+
+
+def test_mark_and_close_ignores_bars_before_entry_or_after_today(
+    db_session,
+):
+    today = today_local()
+    position = open_position(
+        db_session,
+        symbol="AAPL",
+        entry=100.0,
+        stop=90.0,
+        target=120.0,
+        thesis_id=1,
+        entry_date=today,
+    )
+    assert position is not None
+
+    add_bar(db_session, "AAPL", 80.0, today - timedelta(days=1))
+    assert mark_and_close(db_session, {"AAPL": 80.0}) == []
+    assert position.status == "open"
+
+    add_bar(db_session, "AAPL", 80.0, today + timedelta(days=1))
+    assert mark_and_close(db_session, {"AAPL": 80.0}) == []
+    assert position.status == "open"
+
+    add_bar(db_session, "AAPL", 85.0, today)
+    closed = mark_and_close(
+        db_session, {"AAPL": 85.0}, dates={"AAPL": today}
+    )
+
+    assert len(closed) == 1
+    assert closed[0].exit_date == today
 
 
 def test_snapshot_pnl(db_session):

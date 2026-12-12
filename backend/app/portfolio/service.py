@@ -179,8 +179,15 @@ def open_position(
     thesis_id: int,
     signal_id: int | None = None,
     entry_date: date | None = None,
+    quantity: float | None = None,
 ) -> PaperPosition | None:
-    """Open a long paper position unless the symbol is already open or unfunded."""
+    """Open a long paper position unless the symbol is already open or unfunded.
+
+    ``quantity`` lets the signal sizing (already mark-to-market in
+    ``create_signal``) drive the position instead of recomputing it from an
+    entry-cost equity. It is still checked against cash, the position cap and
+    the max-open-positions limit.
+    """
     normalized = symbol.strip().upper()
     entry_value = _finite_number(entry)
     stop_value = _finite_number(stop)
@@ -189,6 +196,9 @@ def open_position(
         entry_value is None
         or stop_value is None
         or target_value is None
+        or entry_value <= 0
+        or stop_value <= 0
+        or stop_value >= entry_value
     ):
         return None
     if target_value <= entry_value:
@@ -212,29 +222,43 @@ def open_position(
         .filter(PaperPosition.status == "open")
         .all()
     )
-    equity = account.cash + sum(
-        row.quantity * row.entry_price for row in open_rows
-    )
-    quantity, _ = suggest_size(
-        equity,
-        account.cash,
-        entry_value,
-        stop_value,
-        risk_pct=settings["risk_per_trade_pct"],
-        max_position_pct=settings["max_position_pct"],
-        max_positions=settings["max_positions"],
-        open_positions=len(open_rows),
-    )
-    if quantity <= 0:
+    if len(open_rows) >= settings["max_positions"]:
         return None
 
-    cost = quantity * entry_value
+    # Equity is marked to market so an explicit (already M2M) signal quantity
+    # is validated against the same equity the sizing used.
+    equity = float(portfolio_snapshot(db)["equity"])
+    if quantity is not None:
+        requested = _finite_number(quantity)
+        if requested is None or requested <= 0:
+            return None
+        cost = requested * entry_value
+        if cost > equity * settings["max_position_pct"] + 1e-9:
+            return None
+        if cost > account.cash + 1e-9:
+            return None
+        quantity_value = requested
+    else:
+        quantity_value, _ = suggest_size(
+            equity,
+            account.cash,
+            entry_value,
+            stop_value,
+            risk_pct=settings["risk_per_trade_pct"],
+            max_position_pct=settings["max_position_pct"],
+            max_positions=settings["max_positions"],
+            open_positions=len(open_rows),
+        )
+    if quantity_value <= 0:
+        return None
+
+    cost = quantity_value * entry_value
     if cost > account.cash + 1e-9:
         return None
     account.cash -= cost
     position = PaperPosition(
         symbol=normalized,
-        quantity=quantity,
+        quantity=quantity_value,
         entry_price=entry_value,
         entry_date=entry_date or today_local(),
         stop=stop_value,
@@ -339,6 +363,8 @@ def mark_and_close(
                 .first()
             )
             exit_day = last_bar.date if last_bar is not None else today
+        if exit_day < position.entry_date or exit_day > today:
+            continue
         if (today - exit_day).days > 5:
             continue
         signal = analyze_position(

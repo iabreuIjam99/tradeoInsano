@@ -30,6 +30,29 @@ def test_harden_key_permissions_invokes_icacls(monkeypatch, tmp_path):
     assert calls[1][4] == "tester:(OI)(CI)(R,W)"
 
 
+def test_harden_key_permissions_logs_nonzero_icacls(
+    monkeypatch, tmp_path, caplog
+):
+    class Completed:
+        returncode = 1
+
+    monkeypatch.setattr(crypto.os, "name", "nt")
+    monkeypatch.setenv("USERNAME", "tester")
+    monkeypatch.setattr(
+        crypto.subprocess,
+        "run",
+        lambda *args, **kwargs: Completed(),
+    )
+
+    with caplog.at_level("WARNING"):
+        crypto.harden_key_permissions(tmp_path / "secret.key")
+
+    assert any(
+        "icacls could not harden" in record.message
+        for record in caplog.records
+    )
+
+
 def test_harden_key_permissions_skips_non_windows(monkeypatch):
     calls: list[object] = []
     monkeypatch.setattr(crypto.os, "name", "posix")

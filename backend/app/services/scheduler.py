@@ -231,14 +231,13 @@ def run_daily_cycle(
         notifier = TelegramNotifier.from_settings(db)
 
     try:
-        if notifier is not None:
-            try:
-                retry_pending_notifications(db, notifier)
-            except Exception:  # noqa: BLE001 - retry must not abort
-                db.rollback()
-                logger.warning(
-                    "Could not retry pending notifications", exc_info=True
-                )
+        try:
+            retry_pending_notifications(db, notifier)
+        except Exception:  # noqa: BLE001 - retry must not abort
+            db.rollback()
+            logger.warning(
+                "Could not retry pending notifications", exc_info=True
+            )
 
         if not get_alert_settings(db)["analysis_enabled"]:
             detail = {
