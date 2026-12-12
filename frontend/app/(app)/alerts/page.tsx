@@ -36,6 +36,8 @@ interface AlertItem {
 
 interface AlertSettings {
   enabled: boolean;
+  analysis_enabled: boolean;
+  signals_enabled: boolean;
   max_per_day: number;
   cooldown_days: number;
 }
@@ -188,15 +190,29 @@ function normalizeAlerts(value: unknown): AlertItem[] | null {
 
 function normalizeSettings(value: unknown): AlertSettings | null {
   if (!isRecord(value)) return null;
-  const { enabled, max_per_day, cooldown_days } = value;
+  const {
+    enabled,
+    analysis_enabled,
+    signals_enabled,
+    max_per_day,
+    cooldown_days,
+  } = value;
   if (
     typeof enabled !== "boolean" ||
+    typeof analysis_enabled !== "boolean" ||
+    typeof signals_enabled !== "boolean" ||
     !isFiniteNumber(max_per_day) ||
     !isFiniteNumber(cooldown_days)
   ) {
     return null;
   }
-  return { enabled, max_per_day, cooldown_days };
+  return {
+    enabled,
+    analysis_enabled,
+    signals_enabled,
+    max_per_day,
+    cooldown_days,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -252,6 +268,8 @@ export default function AlertsPage() {
   const [settingsError, setSettingsError] = useState<UiError | null>(null);
 
   const [enabled, setEnabled] = useState(true);
+  const [analysisEnabled, setAnalysisEnabled] = useState(true);
+  const [signalsEnabled, setSignalsEnabled] = useState(true);
   const [maxPerDay, setMaxPerDay] = useState("3");
   const [cooldownDays, setCooldownDays] = useState("3");
   const [savingSettings, setSavingSettings] = useState(false);
@@ -315,6 +333,8 @@ export default function AlertsPage() {
         return;
       }
       setEnabled(normalized.enabled);
+      setAnalysisEnabled(normalized.analysis_enabled);
+      setSignalsEnabled(normalized.signals_enabled);
       setMaxPerDay(String(normalized.max_per_day));
       setCooldownDays(String(normalized.cooldown_days));
       setSettingsStatus("ready");
@@ -461,6 +481,8 @@ export default function AlertsPage() {
         method: "PUT",
         body: JSON.stringify({
           enabled,
+          analysis_enabled: analysisEnabled,
+          signals_enabled: signalsEnabled,
           max_per_day: max,
           cooldown_days: cooldown,
         }),
@@ -475,6 +497,8 @@ export default function AlertsPage() {
         return;
       }
       setEnabled(normalized.enabled);
+      setAnalysisEnabled(normalized.analysis_enabled);
+      setSignalsEnabled(normalized.signals_enabled);
       setMaxPerDay(String(normalized.max_per_day));
       setCooldownDays(String(normalized.cooldown_days));
       setSettingsFeedback({
@@ -744,7 +768,49 @@ export default function AlertsPage() {
                     Alertas activadas
                   </span>
                   <span className="block text-xs text-tradeo-muted">
-                    Si se desactiva, no se crearán notificaciones nuevas.
+                    Solo controla las notificaciones; no pausa el análisis ni
+                    las señales.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={analysisEnabled}
+                  onChange={(event) =>
+                    setAnalysisEnabled(event.currentTarget.checked)
+                  }
+                  disabled={savingSettings}
+                  className="mt-1 h-4 w-4 accent-[#7c3aed]"
+                />
+                <span>
+                  <span className="block text-sm text-tradeo-text">
+                    Análisis automático
+                  </span>
+                  <span className="block text-xs text-tradeo-muted">
+                    Si se apaga, el ciclo no analiza.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={signalsEnabled}
+                  onChange={(event) =>
+                    setSignalsEnabled(event.currentTarget.checked)
+                  }
+                  disabled={savingSettings}
+                  className="mt-1 h-4 w-4 accent-[#7c3aed]"
+                />
+                <span>
+                  <span className="block text-sm text-tradeo-text">
+                    Señales automáticas
+                  </span>
+                  <span className="block text-xs text-tradeo-muted">
+                    Si se apaga, no se crean señales/posiciones; el análisis
+                    sigue.
                   </span>
                 </span>
               </label>
