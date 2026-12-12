@@ -4,7 +4,13 @@ Guía de inversión autónoma (research assistant) para acciones y ETFs. Analiza
 explica y avisa por Telegram y en el panel.
 
 **TradeoInsano NO ejecuta órdenes.** No está conectado a ningún bróker ni envía
-operaciones al mercado. En esta fase (Fase 0) el ciclo diario es un stub.
+operaciones al mercado. Todo el dinero, las posiciones y el P&L son
+**simulados**, y así se etiqueta en el panel, los reportes y Telegram.
+
+Incluye datos de mercado, backtest, tesis con LLM, cartera paper con alertas y
+reportes diarios/semanales con exportación CSV. El ciclo diario analiza una
+parte de la watchlist, actualiza la cartera paper y genera reportes según la
+configuración.
 
 ## Requisitos
 
